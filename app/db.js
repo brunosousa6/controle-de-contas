@@ -55,6 +55,14 @@ CREATE TABLE IF NOT EXISTS forecasts(id INTEGER PRIMARY KEY, name TEXT NOT NULL,
   month TEXT, start TEXT, "end" TEXT, pay TEXT NOT NULL DEFAULT 'cartao' CHECK(pay IN ('cartao','conta')), card_id INTEGER, account_id INTEGER, day INTEGER,
   origin TEXT NOT NULL DEFAULT 'manual' CHECK(origin IN ('manual','padrao')), active INTEGER NOT NULL DEFAULT 1, last_calc TEXT, note TEXT NOT NULL DEFAULT '',
   sugg_key TEXT, suggested REAL, edited INTEGER NOT NULL DEFAULT 0);
+-- Fase 1 (3.2/3.3), tudo aditivo: vínculo conta <-> origem do extrato (hash com sal local + máscara; nunca o número), fila de arquivos sem vínculo e estados de conciliação por linha do extrato
+CREATE TABLE IF NOT EXISTS account_origins(id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL, bank_id TEXT NOT NULL DEFAULT '', branch_id TEXT NOT NULL DEFAULT '', acct_hash TEXT NOT NULL, acct_mask TEXT NOT NULL DEFAULT '',
+  org TEXT NOT NULL DEFAULT '', created_at TEXT, UNIQUE(bank_id,branch_id,acct_hash));
+CREATE TABLE IF NOT EXISTS import_reviews(id INTEGER PRIMARY KEY, file TEXT UNIQUE NOT NULL, mtime INTEGER, size INTEGER, reason TEXT NOT NULL, origin TEXT, balance REAL, balance_date TEXT, rows INTEGER,
+  status TEXT NOT NULL DEFAULT 'pendente' CHECK(status IN ('pendente','resolvida','descartada')), at TEXT, resolved_at TEXT);
+CREATE TABLE IF NOT EXISTS recon_items(id INTEGER PRIMARY KEY, row_uid TEXT UNIQUE NOT NULL, file TEXT, account_id INTEGER, row_date TEXT, row_amount REAL, row_desc TEXT, row_name TEXT,
+  kind TEXT NOT NULL DEFAULT 'pagamento', keys TEXT NOT NULL DEFAULT '[]', state TEXT NOT NULL CHECK(state IN ('confirmado','sugerido','ambiguo','nao_conciliado','desfeito','ignorado')),
+  diff REAL, reason TEXT, info TEXT, at TEXT, decided_at TEXT);
 `;
 const EXTRA_COLS = {
   tx: [['pending', 'INTEGER NOT NULL DEFAULT 0'], ['due_date', 'TEXT'], ['card_id', 'INTEGER'], ['merchant', 'TEXT'], ['due_real', 'INTEGER NOT NULL DEFAULT 1']],
@@ -64,9 +72,11 @@ const EXTRA_COLS = {
   loan_payments: [['paid_date', 'TEXT']],
   loans: [['account_id', 'INTEGER']],
   cash_marks: [['source', 'TEXT']],
-  imports: [['card_id', 'INTEGER'], ['month', 'TEXT'], ['due_date', 'TEXT'], ['open', 'INTEGER NOT NULL DEFAULT 0']],
+  imports: [['card_id', 'INTEGER'], ['month', 'TEXT'], ['due_date', 'TEXT'], ['open', 'INTEGER NOT NULL DEFAULT 0'], ['account_id', 'INTEGER'], ['origin_id', 'INTEGER'], ['recon_error', 'TEXT']],
+  account_balances: [['source', 'TEXT'], ['prev_balance', 'REAL']], // source: NULL = legado/desconhecido, 'manual' = informado na tela, senão o arquivo do extrato
+  auto_marks: [['by_user', 'INTEGER NOT NULL DEFAULT 0']],
 };
-const INDEXES = 'CREATE INDEX IF NOT EXISTS ix_tx_month ON tx(month); CREATE INDEX IF NOT EXISTS ix_tx_card ON tx(card_id);';
+const INDEXES = 'CREATE INDEX IF NOT EXISTS ix_tx_month ON tx(month); CREATE INDEX IF NOT EXISTS ix_tx_card ON tx(card_id); CREATE INDEX IF NOT EXISTS ix_recon_state ON recon_items(state);';
 
 function openDb(file) {
   const db = new DatabaseSync(file);
@@ -119,7 +129,12 @@ const BACKUP_NAME = { 0: 'contas.backup-v1.sqlite', 1: 'contas.backup-v1.sqlite'
 // Devolve { version, migrated, backup, missing }.
 function migrate(db, { dbPath, inboxDir }) {
   const ver = q1(db, 'PRAGMA user_version').user_version;
-  if (ver >= SCHEMA_VERSION) { ensureSchema(db); inTx(db, () => { seedLimits(db); seedCategories(db); }); return { version: ver, migrated: false, from: ver, backup: null, missing: [] }; }
+  if (ver >= SCHEMA_VERSION) {
+    // Sem mudar user_version: as tabelas/colunas da Fase 1 são só aditivas. Antes da PRIMEIRA aplicação (tabela account_origins ainda ausente) guarda um backup do banco v5 (nunca sobrescreve).
+    if (dbPath && dbPath !== ':memory:' && ver === 5 && !q1(db, "SELECT 1 x FROM sqlite_master WHERE type='table' AND name='account_origins'") && q1(db, "SELECT 1 x FROM sqlite_master WHERE type='table' AND name='tx'")) {
+      const bk = path.join(path.dirname(path.resolve(dbPath)), 'contas.backup-v5.sqlite'); if (!fs.existsSync(bk)) db.exec(`VACUUM INTO '${bk.replace(/'/g, "''")}'`);
+    }
+    ensureSchema(db); inTx(db, () => { seedLimits(db); seedCategories(db); }); return { version: ver, migrated: false, from: ver, backup: null, missing: [] }; }
   const hasTx = !!q1(db, "SELECT 1 x FROM sqlite_master WHERE type='table' AND name='tx'");
   const isV1 = ver === 0 && hasTx, old = hasTx && (ver === 0 || ver === 2 || ver === 3 || ver === 4);
   // Backup ANTES de qualquer alteração (nunca sobrescreve um backup existente).

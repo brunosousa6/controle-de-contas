@@ -68,6 +68,9 @@ function simulate(input) {
       accountId: e.accountId ?? null, account: e.accountName, viaTransfer: e.viaTransfer, status: e.meta && e.meta.status || null, meta: e.meta || null,
       balanceAfter: e.included && balAfter.has(e.eff) ? reais(balAfter.get(e.eff)) : null }));
 
+  // V11: compromisso anterior à âncora e sem baixa NÃO some nem é descontado de novo (o saldo informado já reflete o que saiu): aparece como vencido / a confirmar.
+  const overdue = evs.filter((e) => e.state === 'antes-da-ancora' && e.cents < 0).sort((a, b) => (a.eff < b.eff ? -1 : a.eff > b.eff ? 1 : a.key.localeCompare(b.key)))
+    .map((e) => ({ key: e.key, kind: e.kind, label: e.label, date: e.date, amount: reais(e.cents), month: e.month, accountId: e.accountId ?? null, account: e.accountName, anchorDate: e.owner.date, assumed: e.assumed || null }));
   let first = null, min = { c: Infinity, date: null };
   for (const p of daily) { if (first === null && p.c < 0) first = p; if (p.c < min.c) min = p; }
 
@@ -100,7 +103,7 @@ function simulate(input) {
     gridStart, endDate, stale: age > A.STALE_DAYS, anchorAgeDays: age,
     openingBalance: reais(startCents),
     daily: daily.map((p) => ({ date: p.date, balance: reais(p.c), delta: reais(p.dc) })),
-    events: agenda, askToday: agenda.filter((e) => e.state === 'perguntar'), transfers, assumptions,
+    events: agenda, overdue, askToday: agenda.filter((e) => e.state === 'perguntar'), transfers, assumptions,
     firstNegative: first ? { date: first.date, balance: reais(first.c) } : null,
     min: { date: min.date, balance: reais(min.c), shortfall, known: minMonth ? minMonth.known : true },
     byMonth,
@@ -201,7 +204,7 @@ function collect(db, { today = Loans.todayISO(), flow = null, withForecast = fal
 
   // baixa automática pelo extrato (auto_marks, sem lápide): origem mostrada nos eventos pagos; só vale se a data da baixa ainda for a do extrato
   const autos = new Map(db.prepare('SELECT * FROM auto_marks WHERE undone=0').all().map((a) => [a.key, a]));
-  for (const e of input.events) { const a = e.paid && autos.get(e.key); if (a && e.paidDate === a.row_date) e.meta = { ...(e.meta || {}), auto: { date: a.row_date, amount: a.row_amount, desc: a.row_desc, diff: a.diff } }; }
+  for (const e of input.events) { const a = e.paid && autos.get(e.key); if (a && e.paidDate === a.row_date) e.meta = { ...(e.meta || {}), auto: { date: a.row_date, amount: a.row_amount, desc: a.row_desc, diff: a.diff, byUser: !!a.by_user } }; }
 
   // sugestões de baixa: pagamento de fatura do OFX com valor e data compatíveis. Só sugere; nunca marca.
   const pays = db.prepare("SELECT id,card_id,date,amount,descr FROM tx WHERE kind='pagamento' AND ignored=0").all();
@@ -209,6 +212,15 @@ function collect(db, { today = Loans.todayISO(), flow = null, withForecast = fal
     if (e.kind !== 'fatura' || e.paid) continue;
     const hit = pays.find((p) => p.card_id === e.meta.cardId && Math.abs(p.amount - Math.abs(e.amount)) <= 0.05 && Math.abs(A.days(p.date, e.date)) <= 20);
     if (hit) input.suggestions.push({ key: e.key, label: e.label, txId: hit.id, txDate: hit.date, amount: hit.amount, descr: hit.descr });
+  }
+  // pagamento PARCIAL confirmado (recon_items.kind='parcial'): abate do evento só o que o saldo informado JÁ reflete (linha do extrato até a data da âncora da conta); nunca quita.
+  const prim0 = anchors.find((a) => a.accountId === prim) || anchors.slice().sort((a, b) => a.accountId - b.accountId)[0];
+  for (const p of db.prepare("SELECT keys,row_amount,row_date FROM recon_items WHERE state='confirmado' AND kind='parcial'").all()) {
+    let ks = []; try { ks = JSON.parse(p.keys); } catch { ks = []; }
+    const e = input.events.find((x) => x.key === ks[0]); if (!e || e.paid || e.amount >= 0) continue;
+    const own = anchors.find((a) => a.accountId === e.accountId) || prim0; if (!own || p.row_date > own.date) continue;
+    const rest = Math.min(0, reais(cents(e.amount) + cents(p.row_amount))); e.meta = { ...(e.meta || {}), partialPaid: reais(cents((e.meta && e.meta.partialPaid) || 0) + cents(p.row_amount)), originalAmount: (e.meta && e.meta.originalAmount) ?? e.amount };
+    e.amount = rest; e.label = `${e.label} (restante após pagamento parcial)`;
   }
   return input;
 }
@@ -232,13 +244,18 @@ function padraoVariants(db, input, pat, flow) {
     note: 'Estimativa: compras à vista e parcelados NOVOS pelo seu padrão dos últimos 12 meses com fatura fechada de cada cartão. Não é lançamento.' };
 }
 
+function reconCounts(db) {
+  const n = (sql) => db.prepare(sql).get().n;
+  return { reviews: n("SELECT COUNT(*) n FROM import_reviews WHERE status='pendente'"), items: n("SELECT COUNT(*) n FROM recon_items WHERE state IN ('sugerido','ambiguo')"), errors: n('SELECT COUNT(*) n FROM imports WHERE recon_error IS NOT NULL') };
+}
 function compute(db, { today = Loans.todayISO(), flow = null, pattern = null, withPattern = true } = {}) {
   if (!flow) flow = Q.summary(db, today.slice(0, 7)).flow;
   const input = collect(db, { today, flow });
   const accounts = A.listAccounts(db, today);
-  if (!input.anchors.length) return { hasAnchor: false, accounts, today, suggestions: [], comPrevisao: null };
+  if (!input.anchors.length) return { hasAnchor: false, accounts, today, suggestions: [], comPrevisao: null, recon: reconCounts(db) };
   const r = simulate(input);
   r.accounts = accounts;
+  r.recon = reconCounts(db); // pendências da revisão (extratos sem vínculo, linhas a decidir, conciliação com erro)
   const flowF = flow;
   // Depois da última fatura com compras o fluxo só tem compromissos conhecidos: não inclui compras novas.
   const lk = Q.lastKnownMonth(db); r.knownUntil = lk;
@@ -275,7 +292,11 @@ function parseKey(key) { const m = /^(fatura|conjunta|conjunta-extra|receita|par
 // action: 'paid' (paid_date; padrão hoje) | 'unpaid' (confirma que NÃO saiu: inclui no dia da âncora) | 'clear'
 function mark(db, key, b, today = Loans.todayISO()) {
   const r = markRaw(db, key, b, today);
-  if (r.ok) db.prepare('UPDATE auto_marks SET undone=1 WHERE key=?').run(key); // qualquer ação do usuário numa baixa automática a desfaz (lápide: o extrato não a reaplica)
+  if (r.ok) { // qualquer ação do usuário numa baixa automática a desfaz (lápide: o extrato não a reaplica); o item da central de revisão vira 'desfeito' quando nenhuma chave dele segue baixada
+    const live = db.prepare('SELECT row_uid FROM auto_marks WHERE key=? AND undone=0').all(key);
+    db.prepare('UPDATE auto_marks SET undone=1 WHERE key=?').run(key);
+    for (const a of live) if (!db.prepare('SELECT 1 x FROM auto_marks WHERE row_uid=? AND undone=0').get(a.row_uid)) db.prepare("UPDATE recon_items SET state='desfeito', reason='baixa desfeita pelo usuário', decided_at=datetime('now','localtime') WHERE row_uid=? AND state='confirmado'").run(a.row_uid);
+  }
   return r;
 }
 function markRaw(db, key, b, today) {

@@ -148,8 +148,12 @@ function parseOFX(text, file) {
   const open = /PROXIMA/.test(norm(file)) || (!!bal && parseMoney(bal[1]) === 0 && rows.length > 0);
   // Extrato de CONTA CORRENTE (BANKACCTFROM, sem CCACCTFROM): não é fatura de cartão; o importador só usa o saldo (âncora do saldo em conta).
   const bank = /<BANKACCTFROM>/i.test(text) && !/<CCACCTFROM>/i.test(text);
+  // Identidade da origem do extrato de conta (campos limpos; `acct` acima NÃO muda, pois entra no uid de cada linha). O número da conta só vive em memória: quem grava guarda hash + máscara (origins.js).
+  const blk = (text.match(/<BANKACCTFROM>([\s\S]*?)(?:<\/BANKACCTFROM>|$)/i) || [])[1] || '';
+  const tg = (s, k) => ((s.match(new RegExp(`<${k}>\\s*([^<\\s]+)`, 'i')) || [])[1] || '').trim();
+  const bankOrigin = bank ? { bankId: tg(blk, 'BANKID'), branchId: tg(blk, 'BRANCHID'), acctId: tg(blk, 'ACCTID'), org, curdef: tg(text, 'CURDEF').toUpperCase() } : null;
   return {
-    format: 'ofx', bank, bankBalance: bank && bal ? { amount: parseMoney(bal[1]), date: ofxDate(bal[2]) } : null,
+    format: 'ofx', bank, bankOrigin, bankBalance: bank && bal ? { amount: parseMoney(bal[1]), date: ofxDate(bal[2]) } : null,
     source: guessSource(file, acct), acct, last4: last4Of(acct), org, dtserver, open,
     dtasof: bal && !open ? ofxDate(bal[2]) : null, rows, balance: bal ? { amount: parseMoney(bal[1]), date: bal[2] } : null,
   };

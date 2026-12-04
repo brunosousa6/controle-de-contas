@@ -15,7 +15,8 @@ function out(db, a, today) {
   const an = anchorOf(db, a.id);
   const d = an && today ? days(an.date, today) : null;
   return { id: a.id, name: a.name, active: !!a.active, balance: an ? an.balance : null, balance_date: an ? an.date : null, daysOld: d, stale: d !== null && d > STALE_DAYS,
-    count: db.prepare('SELECT COUNT(*) n FROM account_balances WHERE account_id=?').get(a.id).n };
+    count: db.prepare('SELECT COUNT(*) n FROM account_balances WHERE account_id=?').get(a.id).n,
+    origins: db.prepare('SELECT id,bank_id,branch_id,acct_mask,org FROM account_origins WHERE account_id=? ORDER BY id').all(a.id) }; // origens de extrato vinculadas (só máscara)
 }
 const listAccounts = (db, today) => db.prepare('SELECT * FROM accounts ORDER BY active DESC, id').all().map((a) => out(db, a, today));
 
@@ -42,7 +43,8 @@ function updateAccount(db, id, b, today) {
 function removeAccount(db, id) {
   if (!getAccount(db, id)) return { error: 'Conta não encontrada.', status: 404 };
   const used = db.prepare('SELECT COUNT(*) n FROM account_balances WHERE account_id=?').get(id).n
-    + db.prepare('SELECT COUNT(*) n FROM loans WHERE account_id=?').get(id).n + db.prepare('SELECT COUNT(*) n FROM cards WHERE account_id=?').get(id).n;
+    + db.prepare('SELECT COUNT(*) n FROM loans WHERE account_id=?').get(id).n + db.prepare('SELECT COUNT(*) n FROM cards WHERE account_id=?').get(id).n
+    + db.prepare('SELECT COUNT(*) n FROM account_origins WHERE account_id=?').get(id).n;
   if (used) { db.prepare('UPDATE accounts SET active=0 WHERE id=?').run(id); return { ok: true, archived: true, deleted: false }; }
   db.prepare('DELETE FROM accounts WHERE id=?').run(id);
   return { ok: true, archived: false, deleted: true };
@@ -55,10 +57,11 @@ function addBalance(db, id, b, today) {
   const date = b.date === undefined || b.date === null || b.date === '' ? today : b.date;
   if (!L.validDate(date)) return { error: 'Data inválida.' };
   if (today && date > today) return { error: 'A data do saldo não pode ser futura.' };
-  db.prepare('INSERT INTO account_balances(account_id,date,balance) VALUES(?,?,?) ON CONFLICT(account_id,date) DO UPDATE SET balance=excluded.balance').run(id, date, r2(bal));
+  // source 'manual': um saldo informado na tela não é sobrescrito por extrato da mesma data (importer.js); o inverso (você corrigir o do extrato) vale.
+  db.prepare("INSERT INTO account_balances(account_id,date,balance,source) VALUES(?,?,?,'manual') ON CONFLICT(account_id,date) DO UPDATE SET balance=excluded.balance, source='manual'").run(id, date, r2(bal));
   return { account: out(db, getAccount(db, id), today), balance: { date, balance: r2(bal) } };
 }
-const listBalances = (db, id) => db.prepare('SELECT id,date,balance FROM account_balances WHERE account_id=? ORDER BY date DESC, id DESC LIMIT 200').all(id);
+const listBalances = (db, id) => db.prepare('SELECT id,date,balance,source FROM account_balances WHERE account_id=? ORDER BY date DESC, id DESC LIMIT 200').all(id);
 function removeBalance(db, id, bid, today) {
   if (!getAccount(db, id)) return { error: 'Conta não encontrada.', status: 404 };
   const r = db.prepare('DELETE FROM account_balances WHERE id=? AND account_id=?').run(bid, id);

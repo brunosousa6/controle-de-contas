@@ -212,6 +212,21 @@ button.plain:not(.card){background:none;border:0;padding:0}
 .alert-row .v{flex:none;font-weight:650;font-size:14px}
 .alert-row .v small{font-weight:500;color:var(--text-3)}
 .alert-row svg{flex:none;color:var(--text-3)}
+/* Central de conciliação e vínculo de extratos: linhas finas no mesmo estilo dos alertas */
+.rc-sec>summary{cursor:pointer;list-style:none}.rc-sec>summary::-webkit-details-marker{display:none}.rc-sec>summary h3{display:inline-flex;align-items:center;gap:8px;margin:0}.rc-sec>summary .sub{margin:2px 0 0}
+.rc-rows{list-style:none;margin:8px 0 0;padding:0;display:grid}
+.rc-rows li+li{border-top:1px solid var(--line)}
+.rc-row{display:flex;align-items:center;gap:10px;padding:9px 4px;flex-wrap:wrap}
+.rc-row .dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--info)}
+.rc-row.sugerido .dot,.rc-row.ambiguo .dot{background:var(--warn)}.rc-row.confirmado .dot{background:var(--good)}.rc-row.desfeito .dot,.rc-row.ignorado .dot{background:var(--text-3)}
+.rc-row .t{flex:1 1 260px;min-width:0;font-size:14px;overflow-wrap:anywhere}
+.rc-row .t small{display:block;color:var(--text-3);font-size:12.5px;margin-top:2px}
+.rc-row .t small svg{vertical-align:-2px;color:var(--good)}
+.rc-row .v{flex:none;font-weight:650;font-size:14px}
+.rc-row .acts{flex:none;display:flex;gap:6px;flex-wrap:wrap}
+.rv-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 4px}
+.rv-row .t{flex:1 1 280px;min-width:0;overflow-wrap:anywhere}.rv-row .t small{display:block;color:var(--text-3);font-size:12.5px;margin-top:2px}
+.rv-row .acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .slim-alerts .fine{font-size:12.5px;margin-top:6px}
 .overlap{font-size:13px;color:var(--text-3);display:flex;gap:7px;align-items:flex-start;margin-top:10px}
 

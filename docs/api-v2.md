@@ -285,3 +285,23 @@ Só backend (`trabalho/app-dev5`); as telas usam os campos abaixo. Nada aqui mud
 **A3.** Formulário de previsão: `[hidden]{display:none!important}` global (o `label{display:grid}` anulava o atributo e mostrava Mês junto de Primeiro mês e Conta/Dia com cartão); campo escondido também fica desabilitado, então não é enviado. Categorias: cada categoria lista suas regras (`GET /api/rules`) com "Apagar regra" + confirmação (`DELETE /api/rules/:id`, que reclassifica e grava o padrão em `rule_tombstones`). Cartões: altura pelo conteúdo (sem `aspect-ratio` + `overflow:hidden`), textos de baixo reservam o espaço do anel do limite, "sem fatura importada" em corpo menor, nome quebra em vez de cortar.
 **A4. Backup automático diário** (`autobackup.js`): `VACUUM INTO` para `contas-auto-AAAA-MM-DD.sqlite` em `AUTO_BACKUP_DIR` (padrão `<pasta do app>/../backups/auto`), arquivo temporário + renomear, uma cópia por dia, no máximo 14 (só nomes desta rotina são apagados; manuais e qualquer outro arquivo nunca), na partida e de hora em hora. Falha só avisa (console e `warnings` do sync com `type:'backup_falhou'`). Com `DB_PATH` de teste fica DESLIGADO, a menos que `AUTO_BACKUP=1` (e então `AUTO_BACKUP_DIR` deve ser temporária); `AUTO_BACKUP=0` desliga em uso normal.
 **A5.** Leitor de PDF: poppler preferido (ver "Leitor de PDF").
+
+# Fase 1 (3.2 e 3.3): vínculo de extratos e central de conciliação
+
+Todas as rotas exigem sessão (401 sem ela), respondem JSON e não devolvem número de conta nem texto de arquivo nos erros. Exemplos com dados inventados.
+
+## Vínculo extrato ↔ conta
+- `GET /api/imports` agora traz `reviews` (pendentes) e `accounts` (ativas, `{id,name}`); `items` ganhou `account_id`, `origin_id`, `recon_error`.
+- `GET /api/imports/reviews` → `{ items: [...], accounts: [...] }`. Item: `{ id, file, code, reason, linkable, origin:{bank_id,branch_id,acct_mask,org,curdef}, balance, balance_date, rows, status, at }`. `code`: `origem_desconhecida | sem_conta | conta_arquivada | sem_identificacao | moeda | data_futura`. O hash da conta não é exposto.
+- `POST /api/imports/reviews/:id/link` corpo `{ "account_id": 2 }` (conta existente e ativa) **ou** `{ "name": "Conta Nova" }` (cria a conta). Vincula a origem e reprocessa todos os arquivos pendentes dela → `{ ok, account_id, results:[...], reviews:[...] }`. 400 sem `account_id`/`name`; 404 revisão/conta inexistente; 409 origem já ligada a outra conta ou `code` que não se resolve vinculando (`sem_identificacao`, `moeda`, `data_futura`).
+- `POST /api/imports/reviews/:id/dismiss` → descarta o arquivo (não será relido enquanto não mudar).
+- `DELETE /api/accounts/:id/origins/:originId` → desvincula (404 se não existe). `GET /api/accounts` traz `origins:[{id,bank_id,branch_id,acct_mask,org}]`.
+- Resultado de importação de extrato (`/api/sync`, `/api/upload`): `{ file, bank:true, account_id, link:'vinculada'|'primeira', balance, balance_date, reconciled:[...], balanceConflict?, reconcileError? }` ou `{ file, status:'revisao', code, reason, review_id }`.
+- `GET /api/accounts/:id/balances` inclui `source` (`null` legado, `manual` ou nome do arquivo).
+
+## Conciliação
+- `GET /api/reconcile[?state=sugerido|ambiguo|nao_conciliado|confirmado|desfeito|ignorado]` → `{ today, counts:{estado:n}, items:{estado:[item]}, events:[{key,label,kind,date,amount}], pendingRuns:[{file,error}], holder }`. `events` = compromissos em aberto (para o seletor de Vincular). Item: `{ id, state, kind:'pagamento'|'entrada'|'parcial'|'estorno', file, date, amount, desc, diff, reason, evidence:[...], commitments:[{key,label,date,amount,paid}], candidates:[...], decided, at }`.
+- `POST /api/reconcile/items/:id/confirm` (só `sugerido`; parcial registra o pagamento sem quitar; estorno reabre o compromisso) · `/link` corpo `{ "keys": ["fatura:3:2026-12"] }` (1 ou 2 compromissos em aberto) · `/ignore` · `/undo` (desfaz baixa → `desfeito`, lápide persistente; ignorado volta a `nao_conciliado`). Resposta `{ ok, item, cashflow }`. 404 item/compromisso inexistente; 409 estado incompatível ou compromisso já baixado.
+- `POST /api/reconcile/reprocess` corpo `{}` ou `{ "file": "nome.ofx" }` → refaz a conciliação dos extratos com erro (`imports.recon_error`) sem tocar no saldo → `{ ok, results:[{file,ok|error}], cashflow }`.
+- `PUT /api/reconcile/holder` corpo `{ "name": "Fulano de Tal" }` (até 80 caracteres; vazio apaga) → nome do titular, só local, usado para reconhecer transferência entre contas próprias.
+- `GET /api/cashflow` ganhou `overdue:[{key,kind,label,date,amount,anchorDate,account}]` (compromissos anteriores à âncora sem baixa: vencidos a confirmar, **não** descontados) e `recon:{reviews,items,errors}` (pendências).

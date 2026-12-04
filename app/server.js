@@ -10,6 +10,8 @@ const Limits = require('./limits');
 const DB = require('./db');
 const Acc = require('./accounts');
 const CF = require('./cashflow');
+const Origins = require('./origins');
+const Recon = require('./recon');
 const Q = require('./queries');
 const Cat = require('./categories');
 const Rec = require('./recurrences');
@@ -358,7 +360,29 @@ function createApp({ dbPath, inboxDir, port, env = {}, testAllowed = false, sync
       return json(res, 200, { ok: true });
     }
     if (p === '/api/sync' && M === 'POST') return json(res, 200, { results: await syncAsync(), inbox: inboxDir, warnings: warnings() });
-    if (p === '/api/imports' && M === 'GET') return json(res, 200, { inbox: inboxDir, items: q('SELECT * FROM imports ORDER BY at DESC'), notes: fileNotes(), warnings: warnings() });
+    if (p === '/api/imports' && M === 'GET') return json(res, 200, { inbox: inboxDir, items: q('SELECT id,file,mtime,size,source,rows,added,balance,balance_date,at,card_id,month,due_date,open,account_id,origin_id,recon_error FROM imports ORDER BY at DESC'), notes: fileNotes(), warnings: warnings(), reviews: Origins.listReviews(db), accounts: Acc.listAccounts(db, Loans.todayISO()).filter((a) => a.active).map((a) => ({ id: a.id, name: a.name })) });
+    // Extratos de conta sem vínculo inequívoco com uma conta (3.2): nada foi alterado até o usuário vincular a origem a uma conta (existente ou nova) ou descartar o arquivo.
+    if (p === '/api/imports/reviews' && M === 'GET') return json(res, 200, { items: Origins.listReviews(db), accounts: Acc.listAccounts(db, Loans.todayISO()).filter((a) => a.active) });
+    if ((m = p.match(/^\/api\/imports\/reviews\/(\d+)\/(link|dismiss)$/)) && M === 'POST') {
+      const b = await readJson(req); const r = m[2] === 'link' ? imp.resolveReview(+m[1], b) : imp.dismissReview(+m[1]);
+      return r.error ? json(res, r.status || 400, { error: r.error }) : json(res, 200, { ...r, reviews: Origins.listReviews(db) });
+    }
+    if ((m = p.match(/^\/api\/accounts\/(\d+)\/origins\/(\d+)$/)) && M === 'DELETE') { const r = Origins.unlink(db, +m[1], +m[2]); return r.error ? json(res, r.status || 400, { error: r.error }) : json(res, 200, r); }
+    // Central de revisão da conciliação (3.3): estados confirmado | sugerido | ambiguo | nao_conciliado | desfeito | ignorado.
+    if (p === '/api/reconcile' && M === 'GET') {
+      const st = sp.get('state'); if (st && !Recon.STATES.includes(st)) return json(res, 400, { error: 'Estado inválido' });
+      return json(res, 200, Recon.list(db, { today: Loans.todayISO(), state: st || null }));
+    }
+    if ((m = p.match(/^\/api\/reconcile\/items\/(\d+)\/(confirm|link|ignore|undo)$/)) && M === 'POST') {
+      const id = +m[1], b = await readJson(req), t = Loans.todayISO();
+      const r = m[2] === 'confirm' ? Recon.confirm(db, id, t) : m[2] === 'link' ? Recon.link(db, id, b.keys !== undefined ? b.keys : (b.key ? [b.key] : []), t) : m[2] === 'ignore' ? Recon.ignore(db, id, t) : Recon.undo(db, id, t);
+      return r.error ? json(res, r.status || 400, { error: r.error }) : json(res, 200, { ...r, cashflow: CF.compute(db, { today: t }) });
+    }
+    if (p === '/api/reconcile/reprocess' && M === 'POST') { // reprocessa a conciliação dos extratos que falharam (o saldo já foi gravado e não é tocado)
+      const b = await readJson(req); const f = b.file === undefined || b.file === null ? null : String(b.file); if (f !== null && (f.length > 150 || f.includes('/') || f.includes('\\'))) return json(res, 400, { error: 'Arquivo inválido' });
+      return json(res, 200, { ok: true, results: imp.reprocessReconcile(f), cashflow: CF.compute(db, { today: Loans.todayISO() }) });
+    }
+    if (p === '/api/reconcile/holder' && M === 'PUT') { const r = Recon.setHolder(db, (await readJson(req)).name); return r.error ? json(res, r.status || 400, { error: r.error }) : json(res, 200, r); }
     if (p === '/api/upload' && M === 'POST') {
       const name = safeUploadName(url.searchParams.get('name'));
       if (!name) return json(res, 400, { error: 'Envie .ofx, .csv ou .pdf' });

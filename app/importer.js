@@ -154,13 +154,21 @@ function createImporter(db, inboxDir) {
 
   // Extrato de conta corrente (OFX com BANKACCTFROM): NÃO vira cartão nem lançamento. O saldo final (LEDGERBAL) vira o saldo informado da conta
   // naquela data (mesmo efeito de "Atualizar saldo"). Limpa o que uma versão antiga do importador gravou como cartão a partir deste arquivo.
+  // A conta vem da ORIGEM do arquivo (origins.js): sem vínculo inequívoco o arquivo vai para a fila de revisão e NADA muda (saldo, baixas, importações).
+  const addDaysISO = (s, k) => new Date(Date.parse(s + 'T00:00:00Z') + k * 864e5).toISOString().slice(0, 10);
+  let multiOrigin = false; // syncInbox: mais de uma origem de extrato ainda sem vínculo no mesmo lote => nenhuma vincula sozinha
   function importBank(file, parsed, stat) {
-    const today = require('./clock').todayISO();
-    const accs = db.prepare('SELECT * FROM accounts WHERE active=1 ORDER BY id').all();
-    const prim = Number((q1("SELECT value FROM settings WHERE key='primary_account_id'") || {}).value) || null;
-    const acc = accs.find((a) => a.id === prim) || (accs.length === 1 ? accs[0] : null);
+    const O = require('./origins'); const today = require('./clock').todayISO();
     const bb = parsed.bankBalance;
-    let date = bb && bb.date ? bb.date : null; if (date && date > today) date = today;
+    let date = bb && bb.date ? bb.date : null;
+    const idn = O.identity(db, parsed.bankOrigin);
+    const toReview = (code) => { const id = O.upsertReview(db, file, stat, code, idn.origin, bb, date, parsed.rows.length); return { file, status: 'revisao', code, reason: O.REASON[code] || code, review_id: id, bank: true, rows: parsed.rows.length, added: 0 }; };
+    if (!idn.ok) return toReview(idn.reason);
+    if (date && date > addDaysISO(today, 1)) return toReview('data_futura'); // 1 dia de folga: fuso do carimbo (ex.: GMT) não pode barrar arquivo de hoje
+    if (date && date > today) date = today;
+    const res = O.resolve(db, idn.origin, { autoLink: !multiOrigin });
+    if (res.review) return toReview(res.review);
+    const acc = res.acc; let conflict = null;
     inTx(db, () => {
       const oldCards = db.prepare('SELECT DISTINCT card_id FROM tx WHERE file=? AND card_id IS NOT NULL').all(file).map((r) => r.card_id);
       const prevImp = q1('SELECT card_id FROM imports WHERE file=?', file); if (prevImp && prevImp.card_id) oldCards.push(prevImp.card_id);
@@ -169,21 +177,79 @@ function createImporter(db, inboxDir) {
         const used = q1('SELECT 1 x FROM tx WHERE card_id=?', cid) || q1('SELECT 1 x FROM imports WHERE card_id=? AND file<>?', cid, file) || q1('SELECT 1 x FROM recurrences WHERE card_id=?', cid) || q1('SELECT 1 x FROM forecasts WHERE card_id=?', cid);
         if (!used) run('DELETE FROM cards WHERE id=?', cid);
       }
-      if (acc && bb && date) run('INSERT INTO account_balances(account_id,date,balance) VALUES(?,?,?) ON CONFLICT(account_id,date) DO UPDATE SET balance=excluded.balance', acc.id, date, L.round2(bb.amount));
-      run(`INSERT INTO imports(file,mtime,size,source,rows,added,balance,balance_date,at,card_id,month,due_date,open) VALUES(?,?,?,?,?,0,?,?,datetime('now','localtime'),NULL,NULL,NULL,0)
-        ON CONFLICT(file) DO UPDATE SET mtime=excluded.mtime,size=excluded.size,source=excluded.source,rows=excluded.rows,added=0,balance=excluded.balance,balance_date=excluded.balance_date,at=excluded.at,card_id=NULL,month=NULL,due_date=NULL,open=0`,
-      file, stat.mtimeMs | 0, stat.size, acc ? `Extrato ${acc.name}` : 'Extrato de conta', parsed.rows.length, bb ? bb.amount : null, date);
+      // Histórico de saldos com origem (source). Mesma data: o extrato troca saldo legado/de outro extrato (guardando o valor anterior em prev_balance), mas NUNCA um saldo informado na tela ('manual'): o conflito é só relatado.
+      if (bb && date) {
+        const v = L.round2(bb.amount); const ex = q1('SELECT balance,source FROM account_balances WHERE account_id=? AND date=?', acc.id, date);
+        if (!ex) run('INSERT INTO account_balances(account_id,date,balance,source) VALUES(?,?,?,?)', acc.id, date, v, file);
+        else if (ex.source === 'manual' && ex.balance !== v) conflict = { date, kept: ex.balance, statement: v };
+        else run('UPDATE account_balances SET balance=?, source=?, prev_balance=CASE WHEN balance<>? THEN balance ELSE prev_balance END WHERE account_id=? AND date=?', v, file, v, acc.id, date);
+      }
+      run(`INSERT INTO imports(file,mtime,size,source,rows,added,balance,balance_date,at,card_id,month,due_date,open,account_id,origin_id,recon_error) VALUES(?,?,?,?,?,0,?,?,datetime('now','localtime'),NULL,NULL,NULL,0,?,?,NULL)
+        ON CONFLICT(file) DO UPDATE SET mtime=excluded.mtime,size=excluded.size,source=excluded.source,rows=excluded.rows,added=0,balance=excluded.balance,balance_date=excluded.balance_date,at=excluded.at,card_id=NULL,month=NULL,due_date=NULL,open=0,account_id=excluded.account_id,origin_id=excluded.origin_id,recon_error=NULL`,
+      file, stat.mtimeMs | 0, stat.size, `Extrato ${acc.name}`, parsed.rows.length, bb ? bb.amount : null, date, acc.id, res.origin_id);
+      run("UPDATE import_reviews SET status='resolvida', resolved_at=datetime('now','localtime') WHERE file=? AND status<>'resolvida'", file);
     });
-    // baixa automática: pagamentos do extrato que casam de forma única com compromissos do fluxo (o saldo novo já os reflete)
+    // conciliação: linhas do extrato x compromissos do fluxo (estados em reconcile.js; só o que é forte e único baixa sozinho). Erro NÃO desfaz o saldo: fica visível e reprocessável (imports.recon_error).
     let reconciled = [], reconcileError = null;
-    if (acc && bb && date) { try { reconciled = require('./reconcile').applyReconcile(db, parsed, { today, file }); } catch (e) { reconcileError = e.message; } }
-    if (!acc) return { file, status: 'ignorado', reason: 'Extrato de conta corrente: cadastre uma conta (ou escolha a principal) para usar o saldo.', rows: parsed.rows.length, added: 0 };
-    return { file, source: `Extrato ${acc.name}`, account_id: acc.id, bank: true, balance: bb ? bb.amount : null, balance_date: date, rows: parsed.rows.length, added: 0, reconciled, ...(reconcileError ? { reconcileError } : {}) };
+    if (bb && date) reconcileError = runReconcile(file, parsed, acc.id, today, (r) => { reconciled = r; });
+    return { file, source: `Extrato ${acc.name}`, account_id: acc.id, bank: true, link: res.how, balance: bb ? bb.amount : null, balance_date: date, rows: parsed.rows.length, added: 0, reconciled, ...(conflict ? { balanceConflict: conflict } : {}), ...(reconcileError ? { reconcileError } : {}) };
+  }
+  function runReconcile(file, parsed, accountId, today, out) {
+    let err = null;
+    try { out(require('./reconcile').applyReconcile(db, parsed, { today, file, accountId })); } catch (e) { err = String(e && e.message || e).slice(0, 200); }
+    run('UPDATE imports SET recon_error=? WHERE file=?', err, file);
+    return err;
+  }
+  // Relê um arquivo da pasta de entrada (nome vindo do banco, nunca de caminho enviado pelo cliente).
+  function readBankFile(file) {
+    if (path.basename(file) !== file) throw new Error('arquivo inválido');
+    const p = path.join(inboxDir, file); const st = fs.statSync(p);
+    return { parsed: L.parseOFX(fs.readFileSync(p).toString('latin1'), file), stat: st };
+  }
+  // Reprocessa a conciliação dos arquivos de extrato com erro (ou de um arquivo só). Nunca toca em saldo.
+  function reprocessReconcile(file = null) {
+    const out = [];
+    for (const im of db.prepare("SELECT file,account_id FROM imports WHERE recon_error IS NOT NULL AND account_id IS NOT NULL AND (?1 IS NULL OR file=?1)").all(file)) {
+      try {
+        const { parsed } = readBankFile(im.file); const bb = parsed.bankBalance; if (!(bb && bb.date)) { out.push({ file: im.file, error: 'arquivo sem saldo' }); continue; }
+        let rec = []; const err = runReconcile(im.file, parsed, im.account_id, require('./clock').todayISO(), (r) => { rec = r; });
+        out.push(err ? { file: im.file, error: err } : { file: im.file, ok: true, reconciled: rec.length });
+      } catch { run('UPDATE imports SET recon_error=? WHERE file=?', 'arquivo ausente ou ilegível na pasta de entrada', im.file); out.push({ file: im.file, error: 'arquivo ausente ou ilegível na pasta de entrada' }); }
+    }
+    return out;
+  }
+  // Fila de revisão: vincula a origem do arquivo a uma conta existente ({account_id}) ou nova ({name}) e reprocessa TODOS os arquivos pendentes dessa mesma origem.
+  function resolveReview(id, b = {}) {
+    const O = require('./origins'); const Acc = require('./accounts');
+    const rv = q1("SELECT * FROM import_reviews WHERE id=? AND status='pendente'", id); if (!rv) return { error: 'Revisão não encontrada (ou já resolvida).', status: 404 };
+    if (O.NOT_LINKABLE.has(rv.reason)) return { error: 'Este arquivo não pode ser vinculado: ' + (O.REASON[rv.reason] || rv.reason), status: 409 };
+    let origin = null; try { origin = JSON.parse(rv.origin); } catch { origin = null; } if (!origin || !origin.acct_hash) return { error: 'Revisão sem identidade de origem.', status: 409 };
+    let accId = null;
+    if (b.account_id !== undefined && b.account_id !== null && b.account_id !== '') {
+      if (!/^\d+$/.test(String(b.account_id))) return { error: 'Conta inválida.' };
+      const a = Acc.getAccount(db, +b.account_id); if (!a || !a.active) return { error: 'Conta não encontrada ou arquivada.', status: 404 }; accId = a.id;
+    } else if (b.name !== undefined) { const r = Acc.createAccount(db, { name: b.name }, require('./clock').todayISO()); if (r.error) return r; accId = r.account.id; }
+    else return { error: 'Informe account_id (conta existente) ou name (nova conta).' };
+    const ex = O.findOrigin(db, origin); if (ex && ex.account_id !== accId) { const cur = Acc.getAccount(db, ex.account_id); if (cur && cur.active) return { error: 'Esta origem já está vinculada a outra conta.', status: 409 }; db.prepare('UPDATE account_origins SET account_id=? WHERE id=?').run(accId, ex.id); } // conta antiga arquivada: reaponta a origem
+    O.link(db, accId, origin);
+    const results = [];
+    for (const p of db.prepare("SELECT id,file,origin FROM import_reviews WHERE status='pendente'").all()) {
+      let po = null; try { po = JSON.parse(p.origin); } catch { po = null; }
+      if (!po || po.bank_id !== origin.bank_id || po.branch_id !== origin.branch_id || po.acct_hash !== origin.acct_hash) continue;
+      try { const { parsed, stat } = readBankFile(p.file); results.push(importBank(p.file, parsed, stat)); } catch { results.push({ file: p.file, error: 'arquivo ausente ou ilegível na pasta de entrada' }); }
+    }
+    rebuildOnMonthChange();
+    return { ok: true, account_id: accId, results };
+  }
+  function dismissReview(id) {
+    const r = run("UPDATE import_reviews SET status='descartada', resolved_at=datetime('now','localtime') WHERE id=? AND status='pendente'", id);
+    return Number(r.changes) ? { ok: true } : { error: 'Revisão não encontrada (ou já resolvida).', status: 404 };
   }
 
   function importText(file, text, stat, pre) {
     const parsed = pre || (/\.ofx$/i.test(file) ? L.parseOFX(text, file) : L.parseNubankCSV(text, file));
     if (!pre && parsed.bank) return importBank(file, parsed, stat);
+    if (pre && pre.format === 'pdf' && pre.holder && String(pre.holder).trim().length >= 5) run("INSERT OR IGNORE INTO settings(key,value) VALUES('holder_name',?)", String(pre.holder).trim().slice(0, 80)); // titular (só local) para a conciliação reconhecer transferência entre contas próprias
     if (pre && pre.format === 'pdf' && learnPixRules(pre)) reclassify();
     // OFX/CSV sem lançamentos e sem saldo de cartão ainda desconhecido: não cria cartão fantasma nem registra importação
     if (!pre && !parsed.rows.length && !(parsed.balance && parsed.balance.amount) && !C.matchCard(db.prepare('SELECT * FROM cards').all(), { file, acct: parsed.acct })) return { file, status: 'ignorado', reason: 'Arquivo sem lançamentos e sem saldo: nenhum cartão foi criado.', rows: 0, added: 0 };
@@ -276,16 +342,27 @@ function createImporter(db, inboxDir) {
   function syncInbox({ pdf = 'sync' } = {}) {
     if (!fs.existsSync(inboxDir)) fs.mkdirSync(inboxDir, { recursive: true });
     const out = [];
+    multiOrigin = false;
+    if (q1('SELECT COUNT(*) n FROM account_origins').n === 0) { // pré-leitura (só enquanto nada está vinculado): 2+ origens distintas no lote não podem ser decididas pela ordem dos arquivos
+      const O = require('./origins'); const seenO = new Set();
+      for (const f of fs.readdirSync(inboxDir)) { if (!/.ofx$/i.test(f)) continue; try { const pp = L.parseOFX(fs.readFileSync(path.join(inboxDir, f)).toString('latin1'), f); const id = pp.bank ? O.identity(db, pp.bankOrigin) : null; if (id && id.origin) seenO.add(`${id.origin.bank_id}|${id.origin.branch_id}|${id.origin.acct_hash}`); } catch { /* arquivo ilegível: o laço principal reporta */ } }
+      multiOrigin = seenO.size > 1;
+    }
     // faturas abertas ('Próxima Fatura') por último: precisam saber qual foi a última fatura fechada do cartão
     const isOpenName = (f) => /PROXIMA/.test(L.norm(f));
     for (const f of fs.readdirSync(inboxDir).sort((a, b) => isOpenName(a) - isOpenName(b))) {
       if (!/\.(ofx|csv|pdf)$/i.test(f)) continue;
       const p = path.join(inboxDir, f); const st = fs.statSync(p);
       if (!st.isFile()) continue;
-      const prev = q1('SELECT mtime,size,card_id FROM imports WHERE file=?', f);
+      const prev = q1('SELECT mtime,size,card_id,origin_id,source FROM imports WHERE file=?', f);
+      const same = (x) => !!x && x.mtime === (st.mtimeMs | 0) && x.size === st.size;
+      // arquivo na fila de revisão (pendente ou descartado) e sem mudança: não relê a cada sincronização
+      const rv = q1('SELECT mtime,size,status FROM import_reviews WHERE file=?', f); if (rv && rv.status !== 'resolvida' && same(rv)) continue;
+      // extrato de conta importado ANTES do vínculo por origem (imports.origin_id vazio): relê uma vez para vincular (se inequívoco) ou enviar à revisão
+      const needsOrigin = () => !!prev && prev.card_id == null && prev.origin_id == null && /^Extrato/.test(prev.source || '') && /\.ofx$/i.test(f);
       // extrato de conta corrente gravado como cartão por versão antiga: refaz mesmo sem mudança no arquivo
       const wrongBank = () => prev.card_id != null && /\.ofx$/i.test(f) && (() => { const s = fs.readFileSync(p, 'latin1'); return /<BANKACCTFROM>/i.test(s) && !/<CCACCTFROM>/i.test(s); })();
-      if (prev && prev.mtime === (st.mtimeMs | 0) && prev.size === st.size && !wrongBank()) continue;
+      if (same(prev) && !needsOrigin() && !wrongBank()) continue;
       if (/\.pdf$/i.test(f)) { if (pdf === 'sync') { const r = importPdf(f, p, st); if (r) out.push(r); } continue; } // pdf:'skip' = o servidor lê os PDFs depois, de forma assíncrona (syncPdfs)
       try {
         const buf = fs.readFileSync(p);
@@ -353,7 +430,7 @@ function createImporter(db, inboxDir) {
   }
 
   seedRules();
-  return { importText, syncInbox, syncPdfs, addInstallment, addManualTx, seedPending, seedRecurrences: () => Rec.seed(db), reconcilePending, seedPrint, applyCarry, reclassify, loadRules, categorize, rebuild: () => rebuildInstallments(db, categorize) };
+  return { importText, syncInbox, syncPdfs, addInstallment, addManualTx, seedPending, seedRecurrences: () => Rec.seed(db), reconcilePending, seedPrint, applyCarry, reclassify, loadRules, categorize, rebuild: () => rebuildInstallments(db, categorize), resolveReview, dismissReview, reprocessReconcile };
 }
 
 module.exports = { createImporter };

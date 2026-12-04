@@ -26,12 +26,13 @@ Este arquivo nunca contém valores financeiros reais. Ele serve de memória para
 | 0 | Ambiente de teste isolado | Implementado | helpers de teste usam `:memory:` e pastas temporárias | registrar o smoke test em porta alternativa |
 | 1 | 3.1 Dados pessoais fora do código (seeds, testes, docs) | Validado | auditoria: 630 valores reais do banco cruzados com os arquivos versionados = 0 ocorrências pessoais; suíte pública sem arquivos locais 71/71; suíte completa 324/324 | — |
 | 1 | Histórico do GitHub com dados pessoais | Validado | com autorização do usuário: repositório apagado e recriado privado com 1 commit sanitizado; o SHA antigo não existe mais no remoto. O histórico antigo fica só local, nas branches `historico-privado-*` (nunca enviar) | o usuário decide quando tornar público |
-| 1 | 3.2 Vínculo extrato ↔ conta (sem fallback silencioso) | A fazer | — | — |
-| 1 | 3.3 Conciliação com estados e central de revisão | A fazer | — | — |
+| 1 | 3.2 Vínculo extrato ↔ conta (sem fallback silencioso) | Implementado | origem BANKID/BRANCHID/ACCTID → conta (`account_origins`, hash com sal + máscara; número nunca gravado); fila `import_reviews` sem alterar saldo; BRL e data futura rejeitados; histórico de saldo com `source`. Testes sintéticos V03, V04, V05 e migração v5 em `bank-origin.test.js` (12), rotas em `recon-api.test.js`. UI: Importar (vincular/criar conta/descartar) e Saldo (desvincular) | validar no banco real depois do backup `contas.backup-v5.sqlite` (feito na primeira partida); vincular a origem do extrato já importado |
+| 1 | 3.3 Conciliação com estados e central de revisão | Implementado | estados confirmado/sugerido/ambíguo/não conciliado/desfeito (+ignorado) persistidos em `recon_items`; regra de baixa automática em `DECISOES_TECNICAS.md`; V06–V11 em `reconcile-states.test.js` (12) e `recon-api.test.js` (3); central `#/conciliacao` verificada em servidor descartável com dados sintéticos. Suíte pública 96/96; completa 349/352 (3 locais, ver Bloqueios) | decidir os 3 testes locais; informar o titular na central |
 | 1 | 3.4 Centavos e migrações | A fazer | — | — |
 | 1 | 3.5 Backup/restauração na interface | A fazer | — | — |
 | 1 | 3.6 Fixtures sintéticas e CI | A fazer | — | — |
 | 2–9 | ver plano | A fazer | — | — |
 
 ## Bloqueios
-- Nenhum no momento. O repositório remoto é privado e sanitizado.
+- Repositório remoto privado e sanitizado: sem bloqueio.
+- 3 testes locais (`test/local/reconcile.test.js`) esperavam baixa automática com 2+ contas, usando a conta principal como fallback; pela regra 3.2 o extrato agora vai para a revisão. Decisão pendente do usuário (ajustar esses testes vinculando a origem antes); não foram editados.

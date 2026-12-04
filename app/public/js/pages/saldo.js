@@ -18,7 +18,7 @@ function stateOf(e) { return e.state === 'pago' ? 'pago' : e.state === 'pergunta
 // Baixa automática pelo extrato: de onde veio (Pix de R$ X em dd/mm) e a diferença (desconto por pagar antes, etc.)
 function autoNote(e) {
   const a = e.meta && e.meta.auto; if (!a) return '';
-  return `<small class="muted" style="margin-right:8px">Baixa automática pelo extrato: Pix de ${esc(money(a.amount))} em ${esc(fshort(a.date))}${a.diff ? ` · diferença ${esc(money(Math.abs(a.diff)))}` : ''}</small>`;
+  return `<small class="muted" style="margin-right:8px">${a.byUser ? 'Baixa pelo extrato (confirmada por você)' : 'Baixa automática pelo extrato'}: Pix de ${esc(money(a.amount))} em ${esc(fshort(a.date))}${a.diff ? ` · diferença ${esc(money(Math.abs(a.diff)))}` : ''}</small>`;
 }
 function agendaRow(e, i) {
   const st = stateOf(e);
@@ -32,6 +32,21 @@ function agendaRow(e, i) {
     <div class="amt num ${e.amount >= 0 ? 'pos' : ''}">${e.amount >= 0 ? '+' : '−'}${money(Math.abs(e.amount))}</div>
     <div class="after num">${e.balanceAfter === null ? '' : `saldo ${sgn(e.balanceAfter)}`}</div>
     ${btns ? `<div class="act">${btns}</div>` : ''}</li>`;
+}
+
+// Pendências da conciliação (3.2/3.3): extratos sem vínculo, linhas esperando confirmação e conciliação que falhou (o saldo já foi gravado).
+function reconNotice(cf) {
+  const r = cf.recon || {}; const out = [];
+  if (r.reviews) out.push(`<div class="notice warn">${icon('alert')}<div><b>${r.reviews} extrato(s) aguardando vínculo com uma conta.</b> Nenhum saldo foi alterado por eles. <a href="#/importar">Vincular em Importar</a></div></div>`);
+  if (r.errors) out.push(`<div class="notice warn">${icon('alert')}<div><b>Conciliação pendente em ${r.errors} extrato(s):</b> o saldo foi atualizado, mas as baixas não foram aplicadas; pagamentos já feitos podem estar descontados de novo. <button class="btn sm primary" type="button" id="reprocS" style="margin-left:6px">${icon('refresh', 'sm')} Reprocessar</button></div></div>`);
+  if (r.items) out.push(`<div class="notice">${icon('info')}<div><b>${r.items} lançamento(s) do extrato aguardam sua confirmação.</b> <a href="#/conciliacao">Abrir a central de conciliação</a></div></div>`);
+  return out.join('');
+}
+// V11: compromisso anterior ao saldo informado e sem baixa: continua visível e NÃO é descontado de novo (o saldo informado já reflete o que saiu).
+function overdueCard(cf) {
+  const o = cf.overdue || []; if (!o.length) return '';
+  return `<section class="card" aria-labelledby="h-od"><h3 id="h-od">Vencidos, a confirmar <span class="pill proj">${o.length}</span></h3><p class="sub">Venceram antes do último saldo informado e não têm baixa. O app não os desconta de novo (o saldo informado já reflete o que saiu da conta). Se já foram pagos, confirme para tirar daqui; se não foram, pague e atualize o saldo.</p>
+    <ul class="agenda">${o.map((e) => `<li class="ag" style="grid-template-columns:minmax(0,1fr) auto auto"><div class="what"><b>${esc(e.label)}</b><small>venceu em ${esc(fdate(e.date))} · saldo informado em ${esc(fdate(e.anchorDate))}${e.account ? ` · ${esc(e.account)}` : ''}</small></div><div class="amt num">−${money(Math.abs(e.amount))}</div><div class="act" style="grid-column:auto"><button class="btn sm primary" type="button" data-mark="${esc(e.key)}" data-act="paid" data-date="${esc(e.date)}">Já foi pago</button></div></li>`).join('')}</ul></section>`;
 }
 
 function monthCards(cf) {
@@ -50,7 +65,7 @@ function accountsCard(cf) {
   const list = cf.accounts || [];
   return `<section class="card" aria-labelledby="h-acc"><div class="row-between"><div><h3 id="h-acc">Contas e saldos informados</h3><p class="sub">O app não lê o banco: o saldo é o que você informa. Atualize quando quiser (o último saldo vale como ponto de partida).</p></div>
     <button class="btn sm" type="button" id="accNew">${icon('plus', 'sm')} Nova conta</button></div>
-    ${list.length ? `<ul class="agenda">${list.map((a) => `<li class="ag" style="grid-template-columns:minmax(0,1fr) auto auto"><div class="what"><b>${esc(a.name)}${a.active ? '' : ' <span class="tag">arquivada</span>'}</b><small>${a.balance === null || a.balance === undefined ? 'sem saldo informado: os compromissos ligados a ela saem da conta principal' : `informado em ${esc(fdate(a.balance_date))}${a.stale ? ` · <span class="neg">desatualizado há ${a.daysOld} dias</span>` : a.daysOld ? ` · há ${a.daysOld} dia(s)` : ' · hoje'}`}</small></div>
+    ${list.length ? `<ul class="agenda">${list.map((a) => `<li class="ag" style="grid-template-columns:minmax(0,1fr) auto auto"><div class="what"><b>${esc(a.name)}${a.active ? '' : ' <span class="tag">arquivada</span>'}</b><small>${a.balance === null || a.balance === undefined ? 'sem saldo informado: os compromissos ligados a ela saem da conta principal' : `informado em ${esc(fdate(a.balance_date))}${a.stale ? ` · <span class="neg">desatualizado há ${a.daysOld} dias</span>` : a.daysOld ? ` · há ${a.daysOld} dia(s)` : ' · hoje'}`}${(a.origins || []).map((o) => ` · extrato vinculado: ${esc(o.org || 'banco')} ${esc(o.acct_mask)} <button class="link" type="button" data-unlink="${a.id}:${o.id}" aria-label="Desvincular extrato ${esc(o.acct_mask)}">desvincular</button>`).join('')}</small></div>
       <div class="amt num">${a.balance === null || a.balance === undefined ? '—' : esc(sgn(a.balance))}</div>
       <div class="act" style="grid-column:auto;display:flex;gap:6px"><button class="btn sm primary" type="button" data-bal="${a.id}">Atualizar saldo</button><button class="btn sm" type="button" data-ren="${a.id}" aria-label="Renomear ${esc(a.name)}">${icon('edit', 'sm')}</button><button class="btn sm danger" type="button" data-del="${a.id}" aria-label="Remover ${esc(a.name)}">${icon('trash', 'sm')}</button></div></li>`).join('')}</ul>` : emptyState('Nenhuma conta cadastrada ainda.')}</section>`;
 }
@@ -60,7 +75,7 @@ export async function render() {
   if (cf.unavailable) { v.innerHTML = `<div class="notice warn">${icon('alert')}<div>${esc(cf.error)}</div></div>`; return; }
   const accounts = cf.accounts || [];
   if (!cf.hasAnchor) {
-    v.innerHTML = `<div class="stack"><section class="hero2 rise"><div class="eyebrow">${icon('bank', 'sm')} Saldo em conta</div><div class="big">Informe seu saldo de hoje</div><p class="verdict">Com o saldo de hoje e os compromissos já conhecidos (receitas, conta conjunta, faturas e parcelas), o app projeta dia a dia quando a conta pode ficar negativa. Nenhum dado sai deste computador.</p>
+    v.innerHTML = `<div class="stack">${reconNotice(cf)}<section class="hero2 rise"><div class="eyebrow">${icon('bank', 'sm')} Saldo em conta</div><div class="big">Informe seu saldo de hoje</div><p class="verdict">Com o saldo de hoje e os compromissos já conhecidos (receitas, conta conjunta, faturas e parcelas), o app projeta dia a dia quando a conta pode ficar negativa. Nenhum dado sai deste computador.</p>
       <div class="hero-actions"><button class="btn primary" type="button" id="balFirst">${icon('plus', 'sm')} Informar saldo</button></div></section>${accountsCard({ accounts })}</div>`;
     $('#balFirst').addEventListener('click', () => balanceForm(accounts));
     wireCommon(accounts); enter(v); return;
@@ -74,6 +89,7 @@ export async function render() {
   const upcoming = cf.events.filter((e) => e.effDate >= todayISO || stateOf(e) === 'perguntar'); const showAll = $('#agAll') && $('#agAll').dataset.on === '1';
   const near = upcoming.filter((e) => e.effDate <= addDays(todayISO, 45)); const rows = (showAll ? upcoming : near).slice(0, 80);
   v.innerHTML = `<div class="stack">
+    ${reconNotice(cf)}
     ${cf.stale ? `<div class="notice warn">${icon('alert')}<div>O saldo mais recente foi informado há <b>${cf.anchorAgeDays} dias</b>. A projeção parte dele e perde precisão com o tempo. <button class="link" type="button" data-bal="${cf.anchor.accountId}">Atualizar saldo agora</button></div></div>` : ''}
     <section class="hero2 ${neg ? 'neg-hero' : ''} rise" aria-label="Saldo em conta"><div class="hero-grid"><div>
       <div class="eyebrow">${icon('bank', 'sm')} Saldo em conta <span class="chip">${esc(cf.primary.name)}${cf.anchors.length > 1 ? ' + outras contas' : ''}</span><span class="chip">informado em ${esc(fdate(cf.anchor.date))}</span></div>
@@ -83,6 +99,7 @@ export async function render() {
       <div class="hero-actions"><button class="btn primary" type="button" data-bal="${cf.anchor.accountId}">${icon('refresh', 'sm')} Atualizar saldo</button>${neg ? `<button class="btn" type="button" data-drill="${esc(key('cashday', neg.date))}">Ver conta do dia ${esc(fshort(neg.date))}</button>` : ''}</div></div>
       <div class="hero-spark" id="spark" aria-hidden="true">${balanceSVG(cf, { W: 520, H: 150, spark: true })}</div></div></section>
     ${cf.assumptions.length ? `<div class="notice">${icon('info')}<div><b>O que foi suposto:</b><ul style="margin:4px 0 0;padding-left:18px">${cf.assumptions.map((a) => `<li>${esc(a)}</li>`).join('')}</ul></div></div>` : ''}
+    ${overdueCard(cf)}
     ${ask.length ? `<section class="card" aria-labelledby="h-ask"><h3 id="h-ask">Precisamos saber de hoje</h3><p class="sub">Estes compromissos caem no mesmo dia do saldo informado. Se você já pagou, o saldo informado já os considera; se não, o app desconta.</p><ul class="agenda">${ask.map(agendaRow).join('')}</ul></section>` : ''}
     <section class="card" aria-labelledby="h-line"><div class="row-between"><div><h3 id="h-line">Saldo projetado, dia a dia</h3><p class="sub">Parte do saldo informado e aplica cada receita, conta conjunta, fatura e parcela na data efetiva. A linha vermelha abaixo do zero é o cheque especial: passe o mouse ou use as setas para ler cada dia; clique para ver a conta do dia.</p></div>
       <div class="viewtab"><span class="muted" style="align-self:center;font-size:13px">Período</span>${[[30, '30 dias'], [90, '90 dias'], [180, '6 meses'], [400, '12 meses']].map(([n, l]) => `<button class="btn sm" type="button" data-range="${n}" aria-pressed="${range === n}">${l}</button>`).join('')}<button class="btn sm" type="button" id="vwChart" aria-pressed="true">Gráfico</button><button class="btn sm" type="button" id="vwTable" aria-pressed="false">Tabela por mês</button></div></div>
@@ -111,8 +128,10 @@ function wireCommon(accounts) {
   const v = $('#view');
   v.addEventListener('click', onClick); // listener substituído a cada render (a view é recriada)
   async function onClick(e) {
-    const b = e.target.closest('[data-mark],[data-bal],[data-ren],[data-del],#accNew'); if (!b) return;
+    const b = e.target.closest('[data-mark],[data-bal],[data-ren],[data-del],[data-unlink],#accNew,#reprocS'); if (!b) return;
     e.stopPropagation();
+    if (b.id === 'reprocS') { b.disabled = true; try { const x = await api('/api/reconcile/reprocess', { method: 'POST', body: '{}' }); const bad = x.results.filter((y) => y.error).length; toast(bad ? `${bad} arquivo(s) ainda com erro` : 'Conciliação reprocessada'); S.ver++; refresh(); } catch (er) { fail(er); b.disabled = false; } return; }
+    if (b.dataset.unlink) { const [aid, oid] = b.dataset.unlink.split(':'); if (!(await confirmModal({ title: 'Desvincular extrato', message: 'Os próximos extratos desta origem voltarão a pedir vínculo. Saldos já importados não mudam.', confirmLabel: 'Desvincular' }))) return; try { await api(`/api/accounts/${aid}/origins/${oid}`, { method: 'DELETE' }); toast('Vínculo removido'); S.ver++; refresh(); } catch (er) { fail(er); } return; }
     if (b.dataset.mark && b.dataset.act === 'paid' && !b.dataset.date) { markForm(b.dataset.mark); return; }
     if (b.dataset.mark) { b.disabled = true; try { await api('/api/cashflow/mark', { method: 'POST', body: { key: b.dataset.mark, action: b.dataset.act, ...(b.dataset.date ? { paid_date: b.dataset.date } : {}) } }); toast(b.dataset.act === 'paid' ? 'Marcado como pago' : b.dataset.act === 'unpaid' ? 'Ok, o app desconta do saldo' : 'Marcação removida'); S.ver++; refresh(); } catch (er) { fail(er); b.disabled = false; } }
     else if (b.dataset.bal) balanceForm(accounts, +b.dataset.bal);

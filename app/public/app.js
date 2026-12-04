@@ -18,6 +18,7 @@ const PAGES = [
   { id: 'previsoes', label: 'Previsões', ic: 'target', month: false, card: false, mod: () => import('./js/pages/forecasts.js') },
   { id: 'categorias', label: 'Categorias', ic: 'tag', month: false, card: false, mod: () => import('./js/pages/categories.js') },
   { id: 'receitas', label: 'Receitas', ic: 'plus', month: false, card: false, mod: () => import('./js/pages/income.js') },
+  { id: 'conciliacao', label: 'Conciliação', ic: 'check', month: false, card: false, mod: () => import('./js/pages/conciliacao.js') },
   { id: 'importar', label: 'Importar', ic: 'upload', month: false, card: false, mod: () => import('./js/pages/imports.js') },
   { id: 'conta', label: 'Minha conta', ic: 'user', month: false, card: false, mod: () => import('./js/pages/account.js') },
 ];
