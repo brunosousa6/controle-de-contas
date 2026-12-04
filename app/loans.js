@@ -1,6 +1,7 @@
 'use strict';
 // Empréstimos/financiamentos com débito em conta (não são fatura de cartão). Valor da parcela é contratado: nunca projeção.
 const L = require('./lib');
+const M = require('./money');
 
 const DEFAULT_CATEGORY = 'Financiamento do carro';
 const MODALITY = 'Empréstimo (débito em conta)';
@@ -99,7 +100,7 @@ function summarize(db, l, asOf) {
   const pays = db.prepare('SELECT n,due_date,amount,status,paid_date FROM loan_payments WHERE loan_id=? ORDER BY n').all(l.id)
     .map((p) => ({ ...p, stored: p.status, status: p.status === 'paga' ? 'paga' : (p.due_date < asOf ? 'conferir' : 'aberta') }));
   const open = pays.filter((p) => p.status !== 'paga'), paid = pays.filter((p) => p.status === 'paga');
-  const sum = (a) => r2(a.reduce((x, p) => x + p.amount, 0));
+  const sum = (a) => M.sumReais(a, (p) => p.amount); // centavos inteiros
   const aPagar = sum(open), pago = sum(paid), instTotal = sum(pays);
   const r = l.monthly_rate != null ? l.monthly_rate / 100 : null;
   const pv = r === null ? null : r2(open.reduce((a, p) => a + p.amount / Math.pow(1 + r, Math.max(0, days(asOf, p.due_date)) / 30), 0));
@@ -107,10 +108,10 @@ function summarize(db, l, asOf) {
     id: l.id, account_id: l.account_id ?? null, name: l.name, lender: l.lender, purpose: l.purpose, category: l.category, active: !!l.active, principal: l.principal, released: l.released, iof: l.iof,
     monthly_rate: l.monthly_rate, annual_rate: l.annual_rate, cet_year: l.cet_year, installment: l.installment, total_n: l.total_n, first_due: l.first_due,
     last_due: pays.length ? pays[pays.length - 1].due_date : null, due_day: l.due_day, contract_total: l.contract_total, installmentsTotal: instTotal,
-    contractDiff: l.contract_total != null ? r2(l.contract_total - instTotal) : null, note: l.note,
+    contractDiff: l.contract_total != null ? M.addReais(l.contract_total, -instTotal) : null, note: l.note,
     paidCount: paid.length, openCount: open.length, conferirCount: open.filter((p) => p.status === 'conferir').length, pago, aPagar,
-    jurosTotais: l.contract_total != null ? r2(l.contract_total - l.principal) : r2(instTotal - l.principal), jurosPorParcelas: r2(instTotal - l.principal),
-    nextDue: open.length ? open[0] : null, saldoDevedorEstimado: pv, jurosRestantesEstimados: pv === null ? null : r2(aPagar - pv),
+    jurosTotais: l.contract_total != null ? M.addReais(l.contract_total, -l.principal) : M.addReais(instTotal, -l.principal), jurosPorParcelas: M.addReais(instTotal, -l.principal),
+    nextDue: open.length ? open[0] : null, saldoDevedorEstimado: pv, jurosRestantesEstimados: pv === null ? null : M.addReais(aPagar, -pv),
     estimate: { asOf, method: 'valor presente das parcelas abertas pela taxa mensal do contrato (dias/30)', label: `Estimativa; a quitação real é informada só no app ${String(l.lender || '').replace(/\s*\(.*$/, '').trim() ? 'do ' + String(l.lender).replace(/\s*\(.*$/, '').trim() : 'da instituição'}.` },
     payments: pays,
   };
@@ -120,10 +121,10 @@ const listLoans = (db, asOf = todayISO(), { onlyActive = false } = {}) =>
 
 // Mês -> { total, items } somando parcelas contratadas de empréstimos ativos (qualquer status), e último mês com parcela.
 function emprestimosByMonth(db) {
-  const m = new Map(); let last = null;
+  const m = new Map(), tc = new Map(); let last = null; // tc: total do mês em centavos inteiros (fora do objeto devolvido)
   for (const p of db.prepare('SELECT p.loan_id,p.n,p.due_date,p.amount,p.status,l.name,l.category FROM loan_payments p JOIN loans l ON l.id=p.loan_id WHERE l.active=1 ORDER BY p.due_date').all()) {
     const k = p.due_date.slice(0, 7); const e = m.get(k) || { total: 0, items: [] };
-    e.total = r2(e.total + p.amount); e.items.push({ loan_id: p.loan_id, name: p.name, category: p.category, n: p.n, due_date: p.due_date, amount: p.amount, status: p.status }); m.set(k, e);
+    tc.set(k, (tc.get(k) || 0) + M.toCents(p.amount)); e.total = M.fromCents(tc.get(k)); e.items.push({ loan_id: p.loan_id, name: p.name, category: p.category, n: p.n, due_date: p.due_date, amount: p.amount, status: p.status }); m.set(k, e);
     if (!last || k > last) last = k;
   }
   return { byMonth: m, last };

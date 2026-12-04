@@ -10,8 +10,9 @@ const Clock = require('./clock');
 
 const MONTH_RE = { test: (s) => L.isYM(s) }; // 01–12 e ano plausível
 const FREQS = ['mensal', 'unica'], PAYS = ['cartao', 'conta'];
-const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
-const cents = (n) => Math.round((Number(n) + Number.EPSILON) * 100);
+const M = require('./money'); // centavos inteiros (política única de arredondamento)
+const r2 = M.round2;
+const cents = M.toCents;
 const dayN = (d) => Math.round(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 864e5);
 const atDay = (ym, d) => `${ym}-${L.pad(Math.min(d, L.daysIn(+ym.slice(0, 4), +ym.slice(5, 7))))}`;
 const DEFAULT_CONTA_DAY = 15;
@@ -149,7 +150,7 @@ function realBuys(db, { from, to }) {
   const { reduction, matches } = cachedMatch(db, all);
   const recs = recPatterns(db);
   const buys = all.filter((r) => r.kind === 'despesa' && r.month >= from && r.month <= to && !((r.inst_total || 0) > 1) && !matchesRec(recs, r));
-  return { buys: buys.map((r) => ({ ...r, eff: r2(r.amount - (reduction.get(r.uid) || 0)) })), matches, reduction, recs };
+  return { buys: buys.map((r) => ({ ...r, eff: M.addReais(r.amount, -(reduction.get(r.uid) || 0)) })), matches, reduction, recs };
 }
 
 // ---------------------------------------------------------------- ocorrências (um único serviço de agregação)
@@ -171,7 +172,7 @@ function occurrences(db, { today = Clock.todayISO(), from, to } = {}) {
       if (!occursIn(f, m)) continue;
       const card = f.card_id ? cards.get(f.card_id) : null; const cat = cats.get(f.category_id) || 'Outros';
       const realized = f.pay === 'cartao' ? (real.get(`${cat}|${f.card_id}|${m}`) || 0) / 100 : 0;
-      let add = Math.max(0, r2(f.amount - realized)); let state = 'prevista';
+      let add = Math.max(0, M.addReais(f.amount, -realized)); let state = 'prevista';
       if (m < nowM && !(f.pay === 'cartao' && pendingPast(f.card_id, m))) { add = 0; state = 'passado'; }
       else if (f.pay === 'cartao' && closed.has(`${f.card_id}|${m}`)) { add = 0; state = 'fatura-fechada'; }
       else if (f.pay === 'cartao' && card && !card.active) { add = 0; state = 'cartao-arquivado'; }
@@ -281,7 +282,7 @@ function list(db, today = Clock.todayISO()) {
   const items = db.prepare(`${SEL} ORDER BY id`).all().map(rowOut).map((f) => ({ ...f, category: cats.get(f.category_id) || null, card: f.card_id ? cards.get(f.card_id) || null : null, account: f.account_id ? accs.get(f.account_id) || null : null,
     next: occ.find((o) => o.forecastId === f.id && o.state !== 'passado') || null }));
   items.sort((a, b) => (a.category === 'Outros') - (b.category === 'Outros')); // "Outros" sempre por último (ordenação estável: o resto segue por id)
-  return { items, totals: { active: items.filter((i) => i.active).length, monthly: r2(items.filter((i) => i.active && i.freq === 'mensal').reduce((a, i) => a + i.amount, 0)) } };
+  return { items, totals: { active: items.filter((i) => i.active).length, monthly: M.sumReais(items.filter((i) => i.active && i.freq === 'mensal'), (i) => i.amount) } };
 }
 
 module.exports = { FREQS, PAYS, create, update, remove, getRow, list, validate, matchRefunds, occurrences, rows, accountItems, suggestions, acceptSuggestion, recalc, stemOf,

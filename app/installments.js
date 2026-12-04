@@ -8,6 +8,7 @@ const Clock = require('./clock');
 const Carry = require('./carryover');
 
 const TOL = 0.05;
+// Só compõe o `inst_key` (chave persistida: não mudar o formato). Parcelas reais entram como vêm (centavos residuais incluídos) e a projeção copia a última parcela real; comparações de valor usam tolerância (TOL/PAIR_TOL), não soma. Ver money.js (splitCents: resto na última).
 const cents = (v) => Math.round(v * 100);
 
 // Último mês de fatura fechada de cada cartão (imports de OFX com saldo informado e que não é a aberta).

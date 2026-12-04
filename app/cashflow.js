@@ -11,8 +11,9 @@ const Rec = require('./recurrences');
 const Fc = require('./forecasts');
 const Pat = require('./pattern');
 
-const cents = (n) => Math.round((Number(n) + Number.EPSILON) * 100);
-const reais = (c) => Math.round(c) / 100;
+const M = require('./money'); // centavos inteiros (política única de arredondamento)
+const cents = M.toCents;
+const reais = M.fromCents;
 const ymd = (d) => `${d.getUTCFullYear()}-${L.pad(d.getUTCMonth() + 1)}-${L.pad(d.getUTCDate())}`;
 const parse = (s) => new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)));
 const addDays = (s, k) => ymd(new Date(parse(s).getTime() + k * 864e5));
@@ -169,7 +170,7 @@ function collect(db, { today = Loans.todayISO(), flow = null, withForecast = fal
   const hasClosed = {}, notClosed = {};
   for (const [k, rs] of groups) {
     const [m, cid] = k.split('|'); const card = cid ? cards.get(+cid) : null;
-    const cu = card ? require('./credits').usedFor(credMap, card.id, m) : 0; const total = L.round2(rs.reduce((a, r) => a + (r.kind === 'estorno' ? -r.amount : r.amount), 0) - cu);
+    const cu = card ? require('./credits').usedFor(credMap, card.id, m) : 0; const total = reais(rs.reduce((a, r) => a + (r.kind === 'estorno' ? -cents(r.amount) : cents(r.amount)), 0) - cents(cu)); // centavos inteiros; reais só no valor final
     if (!(total > 0)) { // fatura zerada ou credora: não há saída nem ENTRADA de caixa (o crédito só abate a próxima fatura do cartão); o mês continua contando como fechado
       if (!rs.some((r) => !r.projected && !r.predicted && !r.forecast && !r.manual && r.due_real === 0) && rs.some((r) => !r.projected && !r.predicted && !r.forecast)) hasClosed[m] = true;
       continue;
@@ -181,7 +182,7 @@ function collect(db, { today = Loans.todayISO(), flow = null, withForecast = fal
     const status = open ? 'aberta' : rs.some((r) => !r.projected && !r.predicted && !r.forecast) ? 'fechada' : 'projetada';
     if (status === 'fechada') hasClosed[m] = true; else notClosed[m] = true;
     ev({ key: `fatura:${cid || 0}:${m}`, kind: 'fatura', label: `Fatura ${card ? card.name : 'sem cartão'}`, date: due, amount: -total, accountId: card ? card.account_id ?? null : null, month: m, known: status === 'fechada', assumed,
-      meta: { cardId: card ? card.id : null, status, total, predicted: L.round2(rs.filter((r) => r.predicted).reduce((a, r) => a + r.amount, 0)), forecast: L.round2(rs.filter((r) => r.forecast).reduce((a, r) => a + r.amount, 0)) } });
+      meta: { cardId: card ? card.id : null, status, total, predicted: M.sumReais(rs.filter((r) => r.predicted), (r) => r.amount), forecast: M.sumReais(rs.filter((r) => r.forecast), (r) => r.amount) } });
   }
   if (withForecast) {
     for (const x of Fc.accountItems(db, { today, from, to })) {

@@ -37,7 +37,7 @@ function addMonths(date, k) {
 const addMonthsYM = (ym, k) => addMonths(`${ym}-01`, k).slice(0, 7);
 const sha = (s) => crypto.createHash('sha1').update(s).digest('hex');
 const norm = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
-const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+const round2 = require('./money').round2; // política única de arredondamento (centavos inteiros, metade se afasta do zero); ver money.js
 // Data efetiva de uma receita recorrente: com 'prev_business', sábado/domingo é antecipada para a sexta (só fim de semana; feriados não são considerados).
 const incomeDate = (month, day, rule) => {
   const [y, m] = month.split('-').map(Number); const nominal = ymd(y, m, Math.min(Math.max(1, day || 1), daysIn(y, m)));

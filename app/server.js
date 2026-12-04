@@ -22,6 +22,7 @@ const AutoBackup = require('./autobackup');
 const Inst = require('./installments');
 const Clock = require('./clock');
 const Backup = require('./backup');
+const Integrity = require('./integrity');
 const { createAuth, MIN_PW } = require('./auth');
 const { createImporter } = require('./importer');
 const { buildInsights } = require('./insights');
@@ -177,6 +178,8 @@ function createApp({ dbPath, inboxDir, port, env = {}, testAllowed = false, sync
       if (changing) auth.endOtherSessions(user.id, user.tok);
       return json(res, 200, { ok: true, username: name });
     }
+    // Integridade do banco (3.4): integrity_check, foreign_key_check e referências órfãs (só contagens; nunca valores nem chaves). Só com sessão (acima).
+    if (p === '/api/integrity' && M === 'GET') return json(res, 200, Integrity.check(db));
     // Backup, restauração assistida e cópia criptografada (3.5). Só com sessão (acima); erros nunca devolvem senha nem conteúdo.
     if (p === '/api/backup/status' && M === 'GET') return json(res, 200, backupStatus());
     if (p === '/api/backup/run' && M === 'POST') {
@@ -480,6 +483,8 @@ function start() {
   catch (e) { console.error(`ERRO: ${e.message}`); process.exit(1); }
   if (app.migration.migrated) console.log(`Banco v${app.migration.from || 1} migrado para v${DB.SCHEMA_VERSION}. Backup: ${app.migration.backup}`);
   app.server.listen(port, '127.0.0.1', () => console.log(`Controle de contas em http://localhost:${port}  (pasta de entrada: ${inboxDir})`));
+  // Integridade na partida (3.4): não bloqueia a abertura do servidor; só contagens no log (nunca valores).
+  setTimeout(() => { try { console.log(Integrity.logLine(app.db)); } catch { /* banco já fechado */ } }, 1500).unref();
 }
 
 if (require.main === module) start();

@@ -9,6 +9,7 @@ const Cat = require('./categories');
 const Clock = require('./clock');
 const Fc = require('./forecasts');
 const Pattern = require('./pattern');
+const M = require('./money'); // dinheiro: acumula em centavos inteiros, converte na fronteira (ver money.js)
 
 const MONTH_RE = { test: (s) => L.isYM(s) }; // 01–12 e ano plausível
 const ym = (d) => d.slice(0, 7);
@@ -16,23 +17,24 @@ const nowMonth = require('./clock').nowMonth;
 const getSet = (db, k, d) => { const r = db.prepare('SELECT value FROM settings WHERE key=?').get(k); return r ? r.value : d; };
 // Padrão do repasse mensal da conta conjunta: 0 (sem dado pessoal no código); o dono define em seed.local.js (defaults.conj_total).
 const defConj = () => Number((require('./localseed')().defaults || {}).conj_total) || 0;
-const signed = (r) => (r.kind === 'estorno' ? -r.amount : r.amount);
-const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+const signed = (r) => (r.kind === 'estorno' ? -r.amount : r.amount); // reais (só para exibição/cópia de linha)
+const signedC = (r) => (r.kind === 'estorno' ? -M.toCents(r.amount) : M.toCents(r.amount)); // centavos inteiros: usar em toda soma
+const r2 = M.round2;
 function monthsBetween(a, b) { const out = []; let [y, m] = a.split('-').map(Number); while (`${y}-${L.pad(m)}` <= b) { out.push(`${y}-${L.pad(m)}`); if (++m > 12) { m = 1; y++; } } return out; }
 
 // Receitas do mês. `recurring` = base recorrente (salário etc.; é a única base de % da renda e do teto de cartões);
 // `toJoint` = parte das receitas únicas destinada à conta conjunta (vira saída extra da conjunta no mesmo mês, além da conjunta fixa).
 function incomeFor(db, month) {
-  let total = 0, recurring = 0, toJoint = 0; const items = [];
+  let total = 0, recurring = 0, toJoint = 0; const items = []; // centavos inteiros
   for (const i of db.prepare('SELECT * FROM incomes WHERE active=1 ORDER BY recurring DESC, id').all()) {
     if (i.recurring ? !(L.isYM(i.start_month) && (!i.end_month || L.isYM(i.end_month))) : !L.validDate(i.date)) continue; // receita com mês/data inválido já gravado: fora do cálculo (aviso no resumo)
     const hit = i.recurring ? (i.start_month <= month && (!i.end_month || month <= i.end_month)) : (i.date && ym(i.date) === month);
     if (!hit) continue;
-    total += i.amount; if (i.recurring) recurring += i.amount; else toJoint += i.to_joint || 0;
+    total += M.toCents(i.amount); if (i.recurring) recurring += M.toCents(i.amount); else toJoint += M.toCents(i.to_joint || 0);
     const d = i.recurring ? L.incomeDate(month, i.day, i.weekend_rule) : { nominal: i.date, effective: i.date, moved: false };
     items.push({ id: i.id, descr: i.descr, amount: i.amount, category: i.category, recurring: i.recurring ? 1 : 0, weekend_rule: i.weekend_rule || 'none', to_joint: i.to_joint || 0, date: d.effective, nominal_date: d.nominal, moved: d.moved });
   }
-  return { total: r2(total), recurring: r2(recurring), unique: r2(total - recurring), toJoint: r2(toJoint), items };
+  return { total: M.fromCents(total), recurring: M.fromCents(recurring), unique: M.fromCents(total - recurring), toJoint: M.fromCents(toJoint), items };
 }
 
 const withBrand = (r, extra = {}) => ({ ...r, merchant: r.merchant || r.base, brand: r.brand !== undefined ? r.brand : L.brandOf(r.descr || r.base), ...extra });
@@ -40,16 +42,16 @@ const withBrand = (r, extra = {}) => ({ ...r, merchant: r.merchant || r.base, br
 const brandCache = new Map();
 const brandOfRow = (r) => { if (r.brand !== undefined) return r.brand; const k = r.descr || r.base || ''; if (!brandCache.has(k)) { if (brandCache.size > 5000) brandCache.clear(); brandCache.set(k, L.brandOf(k)); } return brandCache.get(k); };
 const groupKeyOf = (r) => { const b = brandOfRow(r); return b ? `b:${b.key}` : `m:${r.merchant || r.base}`; };
-const agg = (rows, keyFn) => { const m = {}; for (const r of rows) { const k = keyFn(r); m[k] = (m[k] || 0) + signed(r); } return Object.entries(m).map(([name, value]) => ({ name, value: r2(value) })).sort((a, b) => b.value - a.value); };
+const agg = (rows, keyFn) => { const m = {}; for (const r of rows) { const k = keyFn(r); m[k] = (m[k] || 0) + signedC(r); } return Object.entries(m).map(([name, value]) => ({ name, value: M.fromCents(value) })).sort((a, b) => b.value - a.value); };
 
 function withLoans(list, on, items, keyFn) {
   if (!on || !items.length) return list;
   const m = new Map(list.map((x) => [x.name, x.value]));
-  for (const i of items) m.set(keyFn(i), r2((m.get(keyFn(i)) || 0) + i.amount));
+  for (const i of items) m.set(keyFn(i), M.addReais(m.get(keyFn(i)) || 0, i.amount));
   return [...m].map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
 }
 function loanTotals(list, mes) {
-  const act = list.filter((l) => l.active); const sum = (k) => r2(act.reduce((a, l) => a + (l[k] || 0), 0));
+  const act = list.filter((l) => l.active); const sum = (k) => M.sumReais(act, (l) => l[k] || 0);
   return { pago: sum('pago'), aPagar: sum('aPagar'), jurosTotais: sum('jurosTotais'), saldoDevedorEstimado: act.every((l) => l.saldoDevedorEstimado !== null) ? sum('saldoDevedorEstimado') : null,
     saldoDevedorEhEstimativa: true, emprestimosMes: mes, conferir: act.reduce((a, l) => a + l.conferirCount, 0) };
 }
@@ -69,8 +71,8 @@ function cardCredits(db) {
   const nm = nowMonth(); const rows = db.prepare("SELECT card_id,month,kind,amount FROM tx WHERE kind IN ('despesa','estorno') AND ignored=0 AND card_id IS NOT NULL AND " + L.OK_MONTH_SQL).all();
   const lo = rows.reduce((a, r) => (r.month < a ? r.month : a), nm);
   const pred = db.prepare("SELECT 1 x FROM recurrences WHERE status='ativa' LIMIT 1").get() ? Rec.predictedRows(db, { today: Clock.todayISO(), from: lo, to: L.addMonthsYM(nm, 12) }) : [];
-  const totals = new Map(); for (const r of [...rows, ...pred]) if (r.card_id != null) { const k = `${r.card_id}|${r.month}`; totals.set(k, (totals.get(k) || 0) + signed(r)); }
-  return Credits.compute(db, { totals });
+  const totC = new Map(); for (const r of [...rows, ...pred]) if (r.card_id != null) { const k = `${r.card_id}|${r.month}`; totC.set(k, (totC.get(k) || 0) + signedC(r)); }
+  return Credits.compute(db, { totals: new Map([...totC].map(([k, c]) => [k, M.fromCents(c)])) }); // Credits recebe reais e volta a centavos por dentro
 }
 
 // Linhas já gravadas com mês/data inválido (2026-13, 0001-01): ficam fora dos cálculos e viram aviso, nunca erro 500.
@@ -108,34 +110,35 @@ function summary(db, month, cardId = null, opts = {}) {
   // Assinaturas previstas (só as ativas, só o que ainda não apareceu na fatura): mesmas linhas para totais, popups, teto e saldo.
   const all = hasRec ? [...real0, ...Rec.predictedRows(db, { today: Clock.todayISO(), from: lo, to: [hi, L.addMonthsYM(nm, 12)].sort()[0] })] : real0;
   const lastKnown = lastKnownMonth(db);
-  const byM = {};
-  for (const m of months) { const ic = incomeFor(db, m); const inc = ic.total; const cf = m >= conjInicio ? conj : 0; byM[m] = { month: m, gastos: 0, receitas: inc, receitasRecorrentes: ic.recurring, conjuntaFixa: cf, conjuntaExtra: ic.toJoint, conjunta: r2(cf + ic.toJoint), projetado: m > nm, hasIncome: inc > 0, real: false, gastosProjetados: 0, gastosPrevistos: 0, emprestimos: (em.byMonth.get(m) || { total: 0 }).total, onlyKnown: !!lastKnown && m > lastKnown, creditoCartao: 0, creditoGerado: 0 }; }
-  for (const r of all) { byM[r.month].gastos += signed(r); if (r.projected) byM[r.month].gastosProjetados += signed(r); else if (r.predicted) byM[r.month].gastosPrevistos += signed(r); else byM[r.month].real = true; }
+  const byM = {}, acc = {}; // acc: acumuladores em centavos inteiros por mês (g gastos, gp projetados, gpr previstos, cg crédito gerado, cc crédito usado); convertidos ao montar `flow`
+  for (const m of months) { const ic = incomeFor(db, m); const inc = ic.total; const cf = m >= conjInicio ? conj : 0; byM[m] = { month: m, gastos: 0, receitas: inc, receitasRecorrentes: ic.recurring, conjuntaFixa: cf, conjuntaExtra: ic.toJoint, conjunta: M.addReais(cf, ic.toJoint), projetado: m > nm, hasIncome: inc > 0, real: false, gastosProjetados: 0, gastosPrevistos: 0, emprestimos: (em.byMonth.get(m) || { total: 0 }).total, onlyKnown: !!lastKnown && m > lastKnown, creditoCartao: 0, creditoGerado: 0 }; acc[m] = { g: 0, gp: 0, gpr: 0, cg: 0, cc: 0 }; }
+  for (const r of all) { const a = acc[r.month], c = signedC(r); a.g += c; if (r.projected) a.gp += c; else if (r.predicted) a.gpr += c; else byM[r.month].real = true; }
   // Crédito de cartão (fatura fechada com saldo credor): abate só a próxima fatura do mesmo cartão (max(0, compras − crédito)); nunca vira receita nem saldo em conta.
-  const cardMonth = new Map(); for (const r of all) if (r.card_id != null) { const k = `${r.card_id}|${r.month}`; cardMonth.set(k, (cardMonth.get(k) || 0) + signed(r)); }
-  const credMap = Credits.compute(db, { totals: cardMonth });
+  const cardMonth = new Map(); for (const r of all) if (r.card_id != null) { const k = `${r.card_id}|${r.month}`; cardMonth.set(k, (cardMonth.get(k) || 0) + signedC(r)); } // centavos
+  const credMap = Credits.compute(db, { totals: new Map([...cardMonth].map(([k, c]) => [k, M.fromCents(c)])) });
   // Fatura com total NEGATIVO (saldo credor: estornos > compras) não reduz o gasto do mês: o excesso é o crédito, que só abate a próxima fatura do cartão (Credits). Sem isso, o crédito contaria 2 vezes.
-  for (const [k, v] of cardMonth) if (v < -0.005) { const mo = k.split('|')[1]; if (byM[mo]) { byM[mo].gastos += -v; byM[mo].creditoGerado = r2(byM[mo].creditoGerado + -v); } }
-  for (const c of credMap.values()) for (const u of c.used) if (byM[u.month]) { byM[u.month].gastos -= u.used; byM[u.month].creditoCartao = r2(byM[u.month].creditoCartao + u.used); }
+  for (const [k, v] of cardMonth) if (v < 0) { const mo = k.split('|')[1]; if (acc[mo]) { acc[mo].g += -v; acc[mo].cg += -v; } }
+  for (const c of credMap.values()) for (const u of c.used) if (acc[u.month]) { const uc = M.toCents(u.used); acc[u.month].g -= uc; acc[u.month].cc += uc; }
+  const net = (x, g) => M.fromCents(M.toCents(x.receitas) - M.toCents(g) - M.toCents(x.conjunta) - M.toCents(x.emprestimos)); // receitas − gastos − conjunta − empréstimos, em centavos
   const flow = months.map((m) => {
-    const x = byM[m]; x.gastos = r2(x.gastos); x.gastosProjetados = r2(x.gastosProjetados); x.gastosPrevistos = r2(x.gastosPrevistos);
-    x.saldo = x.hasIncome ? r2(x.receitas - x.gastos - x.conjunta - x.emprestimos) : null; // sem receita cadastrada não há "sobra"
+    const x = byM[m], a = acc[m]; x.gastos = M.fromCents(a.g); x.gastosProjetados = M.fromCents(a.gp); x.gastosPrevistos = M.fromCents(a.gpr); x.creditoGerado = M.fromCents(a.cg); x.creditoCartao = M.fromCents(a.cc);
+    x.saldo = x.hasIncome ? net(x, x.gastos) : null; // sem receita cadastrada não há "sobra"
     return x;
   });
   // Task 8 (F): previsões de gasto lado a lado com o conhecido. `gastos`/`saldo` seguem SÓ com o conhecido; a previsão soma max(0, previsto − realizado) e nada em fatura fechada.
   const fcOcc = hasFc ? Fc.occurrences(db, { today: todayC, from: lo, to: [hi, L.addMonthsYM(nm, 12)].sort()[0] }) : [];
   for (const x of flow) {
     const o = fcOcc.filter((f) => f.month === x.month);
-    x.previsaoCartao = r2(o.filter((f) => f.pay === 'cartao').reduce((a, f) => a + f.add, 0)); x.previsaoConta = r2(o.filter((f) => f.pay === 'conta').reduce((a, f) => a + f.add, 0));
-    x.previsao = r2(x.previsaoCartao + x.previsaoConta); x.gastosComPrevisao = r2(x.gastos + x.previsao);
-    x.saldoComPrevisao = x.hasIncome ? r2(x.receitas - x.gastosComPrevisao - x.conjunta - x.emprestimos) : null;
+    x.previsaoCartao = M.sumReais(o.filter((f) => f.pay === 'cartao'), (f) => f.add); x.previsaoConta = M.sumReais(o.filter((f) => f.pay === 'conta'), (f) => f.add);
+    x.previsao = M.addReais(x.previsaoCartao, x.previsaoConta); x.gastosComPrevisao = M.addReais(x.gastos, x.previsao);
+    x.saldoComPrevisao = x.hasIncome ? net(x, x.gastosComPrevisao) : null;
   }
   // Task 9 (A1): cenário "Se mantiver o padrão" (estimativa, à parte). Não altera gastos/saldo (só conhecido) nem a previsão; independe das previsões do usuário e não soma com elas.
   for (const x of flow) {
     const pm = pat.available ? pat.months[x.month] : null;
     x.padrao = pm ? pm.total : 0; x.padraoAvista = pm ? pm.avista : 0; x.padraoParcelas = pm ? pm.parcelas : 0;
     x.padraoCartoes = pm ? pm.cards.filter((c) => c.total > 0).map((c) => ({ card_id: c.card_id, card: c.card, avista: c.avista, parcelas: c.parcelas, total: c.total, k: c.k, N: c.N, launchedAvista: c.launchedAvista, launchedNovos: c.launchedNovos, avistaMedian: c.avistaMedian, contratadoMedian: c.contratadoMedian })) : [];
-    x.gastosPadrao = r2(x.gastos + x.padrao); x.saldoPadrao = x.hasIncome ? r2(x.receitas - x.gastosPadrao - x.conjunta - x.emprestimos) : null;
+    x.gastosPadrao = M.addReais(x.gastos, x.padrao); x.saldoPadrao = x.hasIncome ? net(x, x.gastosPadrao) : null;
   }
   // Task 8 (C): saldo transportado. Vem do MESMO serviço do fluxo diário (âncora): sem âncora ou mês fora da grade = null, nunca zero.
   const cf = require('./cashflow').compute(db, { today: todayC, flow, pattern: pat });
@@ -166,16 +169,16 @@ function summary(db, month, cardId = null, opts = {}) {
 
   // "Maiores gastos" agrupa por MARCA (MERCADOLIVRE / MERCADO LIVRE / MP*MERCADOLIV = uma só); sem marca, pelo nome limpo do estabelecimento.
   const merchants = {};
-  for (const r of cur) { const k = groupKeyOf(r); const m = merchants[k] = merchants[k] || { v: 0, name: '', brand: brandOfRow(r), n: 0 }; m.v += signed(r); m.n++; if (!m.name) m.name = r.merchant || r.base; }
-  const topMerchants = Object.entries(merchants).map(([key, m]) => ({ key, name: m.brand ? m.brand.name : m.name, value: r2(m.v), count: m.n, brand: m.brand })).sort((a, b) => b.value - a.value).slice(0, 10);
-  const fut = {}; for (const r of sel) if (r.inst_total > 1 && r.month > nm) fut[r.month] = (fut[r.month] || 0) + r.amount;
+  for (const r of cur) { const k = groupKeyOf(r); const m = merchants[k] = merchants[k] || { v: 0, name: '', brand: brandOfRow(r), n: 0 }; m.v += signedC(r); m.n++; if (!m.name) m.name = r.merchant || r.base; }
+  const topMerchants = Object.entries(merchants).map(([key, m]) => ({ key, name: m.brand ? m.brand.name : m.name, value: M.fromCents(m.v), count: m.n, brand: m.brand })).sort((a, b) => b.value - a.value).slice(0, 10);
+  const fut = {}; for (const r of sel) if (r.inst_total > 1 && r.month > nm) fut[r.month] = (fut[r.month] || 0) + M.toCents(r.amount);
   const contracts = {};
   for (const r of sel.filter((r) => r.inst_total > 1)) {
     const k = r.inst_key || `${r.card_id}|${r.base}|${r.inst_total}`;
     const c = contracts[k] = contracts[k] || { key: k, inst_key: k, name: r.merchant || r.base, source: r.source, card_id: r.card_id, total: r.inst_total, amount: r.amount, remaining: 0, remainingValue: 0, current: 0, loan: /LIMITE CONVERTIDO/.test(L.norm(r.base)), brand: L.brandOf(r.descr) };
-    if (r.month > month) { c.remaining++; c.remainingValue += r.amount; } else if (r.month === month) { c.current = r.inst_n; c.amount = r.amount; }
+    if (r.month > month) { c.remaining++; c.remainingValue += M.toCents(r.amount); } else if (r.month === month) { c.current = r.inst_n; c.amount = r.amount; }
   }
-  const parcelas = Object.values(contracts).filter((c) => c.current || c.remaining).map((c) => ({ ...c, remainingValue: r2(c.remainingValue) })).sort((a, b) => b.remainingValue - a.remainingValue);
+  const parcelas = Object.values(contracts).filter((c) => c.current || c.remaining).map((c) => ({ ...c, remainingValue: M.fromCents(c.remainingValue) })).sort((a, b) => b.remainingValue - a.remainingValue);
 
   const flowTo = [L.addMonthsYM(nm, 12), months[months.length - 1]].sort()[0];
   const byCard = [];
@@ -186,7 +189,7 @@ function summary(db, month, cardId = null, opts = {}) {
     const pool = c ? Limits.poolOfCard(LP, c) : null;
     if (!c && !rs.length) continue;
     if (c && !c.active && !rs.length) continue;
-    const cu = c ? Credits.usedFor(credMap, c.id, month) : 0; const net = r2(rs.reduce((a, r) => a + signed(r), 0) - cu); const total = Math.max(0, net); // fatura credora = 0 (o crédito segue para a próxima); creditoGerado mostra o excesso
+    const cu = c ? Credits.usedFor(credMap, c.id, month) : 0; const sumS = (l) => l.reduce((a, r) => a + signedC(r), 0); const netC = sumS(rs) - M.toCents(cu); const total = M.fromCents(Math.max(0, netC)); // fatura credora = 0 (o crédito segue para a próxima); creditoGerado mostra o excesso
     const dues = rs.map((r) => r.due_date).filter(Boolean).sort();
     const due = dues.length ? dues[dues.length - 1] : (c && c.due_day ? `${month}-${L.pad(Math.min(c.due_day, L.daysIn(+month.slice(0, 4), +month.slice(5, 7))))}` : null);
     const pm = db.prepare('SELECT m.paid_date d, a.key IS NOT NULL auto FROM cash_marks m LEFT JOIN auto_marks a ON a.key=m.key AND a.undone=0 WHERE m.key=? AND m.paid_date IS NOT NULL').get(`fatura:${c ? c.id : 0}:${month}`);
@@ -194,14 +197,14 @@ function summary(db, month, cardId = null, opts = {}) {
       paid: pm ? { date: pm.d, auto: !!pm.auto } : null,
       id: c ? c.id : null, name: c ? c.name : 'Sem cartão', issuer: c ? c.issuer : '', brand: c ? c.brand : '', last4: c ? c.last4 : '', color: c ? c.color : '#64748b', active: c ? !!c.active : true,
       issuerBrand: c ? L.brandOf(c.issuer || c.name) : null, networkBrand: c && c.brand ? L.brandOf(c.brand) : null,
-      total, creditoGerado: net < 0 ? r2(-net) : 0, limit: c && c.limit_value && !c.limit_group_id ? c.limit_value : null, usedPct: pool ? pool.usedPct : null, limitGroupId: c ? c.limit_group_id : null,
+      total, creditoGerado: netC < 0 ? M.fromCents(-netC) : 0, limit: c && c.limit_value && !c.limit_group_id ? c.limit_value : null, usedPct: pool ? pool.usedPct : null, limitGroupId: c ? c.limit_group_id : null,
       limitPool: Limits.miniPool(pool), note: c ? c.note : '',
-      installments: r2(rs.filter((r) => r.inst_total > 1 && r.kind === 'despesa').reduce((a, r) => a + r.amount, 0)),
+      installments: M.sumReais(rs.filter((r) => r.inst_total > 1 && r.kind === 'despesa'), (r) => r.amount),
       dueDate: due, closing_day: c ? c.closing_day : null, due_day: c ? c.due_day : null,
-      realInvoice: rs.some((r) => !r.projected && !r.predicted), open: isOpen(rs), invoiceStatus: statusOf(rs), pendingTotal: r2(rs.filter((r) => r.pending).reduce((a, r) => a + signed(r), 0)), projectedTotal: r2(rs.filter((r) => r.projected).reduce((a, r) => a + signed(r), 0)), predictedTotal: r2(rs.filter((r) => r.predicted).reduce((a, r) => a + signed(r), 0)), count: rs.length,
+      realInvoice: rs.some((r) => !r.projected && !r.predicted), open: isOpen(rs), invoiceStatus: statusOf(rs), pendingTotal: M.fromCents(sumS(rs.filter((r) => r.pending))), projectedTotal: M.fromCents(sumS(rs.filter((r) => r.projected))), predictedTotal: M.fromCents(sumS(rs.filter((r) => r.predicted))), count: rs.length,
       categories: agg(rs, (r) => r.category), selected: !!cardId && c && c.id === cardId,
       credit: c && credMap.get(c.id) ? credMap.get(c.id) : null, creditUsed: cu,
-      forecastTotal: r2(fcOcc.filter((f) => f.month === month && f.pay === 'cartao' && f.card_id === (c ? c.id : null)).reduce((a, f) => a + f.add, 0)),
+      forecastTotal: M.sumReais(fcOcc.filter((f) => f.month === month && f.pay === 'cartao' && f.card_id === (c ? c.id : null)), (f) => f.add),
     });
   }
   byCard.sort((a, b) => b.total - a.total);
@@ -221,12 +224,12 @@ function summary(db, month, cardId = null, opts = {}) {
   const loanItems = (em.byMonth.get(month) || { items: [] }).items;
   const loanList = Loans.listLoans(db, Loans.todayISO());
   const loanCats = [...new Set(loanList.map((l) => l.category))].map((name) => ({ name, color: '#7c3aed' }));
-  const gastosSel = Math.max(0, r2(cur.reduce((a, r) => a + signed(r), 0) - (cardId ? Credits.usedFor(credMap, cardId, month) : 0)));
+  const gastosSel = M.fromCents(Math.max(0, cur.reduce((a, r) => a + signedC(r), 0) - M.toCents(cardId ? Credits.usedFor(credMap, cardId, month) : 0)));
   const totals = { ...tot, gastos: cardId ? gastosSel : tot.gastos, gastosGlobal: tot.gastos, card: cardId,
     scope: { gastos: cardId ? 'card' : 'global', receitas: 'global', conjunta: 'global', emprestimos: 'global', saldo: 'global' } };
   const dest = [
     { name: 'Cartões (gastos)', value: tot.gastos },
-    { name: 'Conta conjunta — contas da família', value: Math.max(0, tot.conjuntaFixa - (tot.conjuntaFixa ? invest : 0)) },
+    { name: 'Conta conjunta — contas da família', value: M.fromCents(Math.max(0, M.toCents(tot.conjuntaFixa) - M.toCents(tot.conjuntaFixa ? invest : 0))) },
     { name: 'Investimento (conta conjunta)', value: tot.conjuntaFixa ? invest : 0 },
     { name: 'Conta conjunta — destino de receita extra', value: tot.conjuntaExtra },
     { name: 'Empréstimos (débito em conta)', value: tot.emprestimos },
@@ -238,9 +241,9 @@ function summary(db, month, cardId = null, opts = {}) {
     month, months, flow, warnings: dataWarnings(db), flowScope: 'global', limits: LP, totals, income, hasIncome: tot.hasIncome, card: cardId,
     flowWindow: { from: months[0], to: flowTo, months: months.filter((m) => m <= flowTo), knownUntil: lastKnown, knownNote: 'Meses depois da última fatura com compras: só compromissos conhecidos (faturas já lançadas, parcelas, assinaturas ativas, conta conjunta e empréstimos); não inclui compras novas.', note: 'flow traz todos os meses (inclusive empréstimos até o último vencimento); o gráfico deve usar só flowWindow' },
     loans: { items: loanList.map(({ payments, ...x }) => x), totals: loanTotals(loanList, tot.emprestimos) },
-    monthStatus: { openInvoices: byCard.filter((c) => c.open).map((c) => c.name), emprestimos: tot.emprestimos, month, realInvoice: tot.real, projectedOnly: !tot.real && inMonth.length > 0, projectedTotal: tot.gastosProjetados, predictedTotal: tot.gastosPrevistos, realTotal: r2(tot.gastos - tot.gastosProjetados - tot.gastosPrevistos), onlyKnown: !!tot.onlyKnown },
+    monthStatus: { openInvoices: byCard.filter((c) => c.open).map((c) => c.name), emprestimos: tot.emprestimos, month, realInvoice: tot.real, projectedOnly: !tot.real && inMonth.length > 0, projectedTotal: tot.gastosProjetados, predictedTotal: tot.gastosPrevistos, realTotal: M.fromCents(M.toCents(tot.gastos) - M.toCents(tot.gastosProjetados) - M.toCents(tot.gastosPrevistos)), onlyKnown: !!tot.onlyKnown },
     byCategory: withLoans(agg(cur, (r) => r.category), !cardId, loanItems, (i) => i.category), byModality: withLoans(agg(cur, (r) => r.modality), !cardId, loanItems, () => Loans.MODALITY), bySource: agg(cur, (r) => r.source), byCard,
-    topMerchants, futureInstallments: Object.entries(fut).sort().map(([m, v]) => ({ month: m, value: r2(v) })), parcelas, dest,
+    topMerchants, futureInstallments: Object.entries(fut).sort().map(([m, v]) => ({ month: m, value: M.fromCents(v) })), parcelas, dest,
     faturas: (cardId ? fat.filter((f) => f.card_id === cardId) : fat).map((f) => ({ ...f, credit: f.balance > 0 })), // saldo com sinal: negativo = a pagar, positivo = CRÉDITO
     credits: [...credMap].map(([card_id, c]) => ({ card_id, ...c })),
     previsoes: { month, total: tot.previsao, cartao: tot.previsaoCartao, conta: tot.previsaoConta, items: fcOcc.filter((f) => f.month === month && (!cardId || f.card_id === cardId)), note: 'Previsão soma só o que falta realizar (previsto − já lançado da mesma categoria/cartão); fatura fechada = 0. Os totais em `gastos` são só do conhecido.' },

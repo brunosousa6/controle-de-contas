@@ -4,12 +4,13 @@
 // excesso de teto não é anualizado; parcelas finitas usam a soma restante.
 const L = require('./lib');
 
-const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+const M = require('./money');
+const r2 = M.round2;
 // Sinal antes do símbolo: "-R$ 123,45" (nunca "R$ -123,45").
 const brl = (n) => { const v = r2(n); return `${v < 0 ? '-' : ''}R$ ${Math.abs(v).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d),)/g, '.')}`; };
 const SEV = { critical: 0, warning: 1, info: 2, good: 3 };
 const ev = (rows, n = 5) => rows.slice().sort((a, b) => b.amount - a.amount).slice(0, n).map((t) => ({ descr: t.descr, amount: t.amount, date: t.date || null }));
-const sum = (rows) => r2(rows.reduce((a, t) => a + t.amount, 0));
+const sum = (rows) => M.sumReais(rows, (t) => t.amount); // centavos inteiros
 const DELIVERY = /\bIFD\b|IFOOD|UBER ?EATS|RAPPI|99 ?FOOD|KEETA/;
 const dbr = (d) => d.split('-').reverse().slice(0, 2).join('/');
 
@@ -95,9 +96,9 @@ function buildInsights(ctx) {
   } else {
     const subs = spent.filter((t) => ['Assinaturas', 'Serviços digitais avulsos', 'Assinaturas e digital'].includes(t.category));
     if (real && subs.length) {
-      const s = sum(subs); const by = {}; for (const t of subs) by[t.merchant] = (by[t.merchant] || 0) + t.amount;
+      const s = sum(subs); const by = {}; for (const t of subs) by[t.merchant] = (by[t.merchant] || 0) + M.toCents(t.amount);
       add('assinaturas', income && s / income >= 0.03 ? 'warning' : 'info', `Assinaturas e serviços digitais: ${brl(s)} neste mês (${brl(s * 12)} em 12 meses, se repetir todo mês)`, 'Soma das cobranças de assinaturas e serviços digitais do mês; ainda não há assinaturas confirmadas na página Assinaturas.', s, s * 12,
-        Object.entries(by).map(([d, a]) => ({ descr: d, amount: r2(a), date: null })).sort((a, b) => b.amount - a.amount).slice(0, 6), 'Cada uma pode ser mantida ou cancelada; confirmar na página Assinaturas deixa a previsão mais precisa.');
+        Object.entries(by).map(([d, a]) => ({ descr: d, amount: M.fromCents(a), date: null })).sort((a, b) => b.amount - a.amount).slice(0, 6), 'Cada uma pode ser mantida ou cancelada; confirmar na página Assinaturas deixa a previsão mais precisa.');
     }
   }
   for (const o of ctx.recOcc || []) {
@@ -146,7 +147,7 @@ function buildInsights(ctx) {
   const loanRows = tx.filter((t) => t.kind === 'despesa' && /LIMITE CONVERTIDO/.test(L.norm(t.descr)));
   const loans = (ctx.contracts || []).filter((c) => c.loan);
   if (loanRows.length || loans.some((c) => c.remaining)) {
-    const monthly = sum(loanRows); const left = r2(loans.reduce((a, c) => a + c.remainingValue, 0)); const parcels = loans.reduce((a, c) => a + c.remaining, 0);
+    const monthly = sum(loanRows); const left = M.sumReais(loans, (c) => c.remainingValue); const parcels = loans.reduce((a, c) => a + c.remaining, 0);
     const yearly = r2(monthly + loans.reduce((a, c) => a + c.amount * Math.min(11, c.remaining), 0));
     add('emprestimo-limite', 'warning', `Limite convertido em empréstimo: ${brl(monthly)} neste mês`, `Compras como "Limite convertido" costumam indicar conversão de limite em saldo, que é um empréstimo com juros. ${left > 0 ? `Ainda restam ${brl(left)} em ${parcels} parcela(s) já contratadas.` : 'Nenhuma parcela futura contratada além das deste mês.'}`, monthly, yearly, ev(loanRows), 'No app do banco dá para conferir as parcelas, os juros e o valor para quitar; se quiser, informe aqui o que encontrar.', { yearlyBasis: 'restante' });
   }
@@ -169,7 +170,7 @@ function buildInsights(ctx) {
   const cts = (ctx.contracts || []).filter((c) => !c.loan && (c.current || c.remaining));
   const instRows = tx.filter((t) => t.kind === 'despesa' && t.inst_total > 1 && !/LIMITE CONVERTIDO/.test(L.norm(t.descr)));
   if (cts.length && instRows.length) {
-    const monthly = sum(instRows); const left = r2(cts.reduce((a, c) => a + c.remainingValue, 0));
+    const monthly = sum(instRows); const left = M.sumReais(cts, (c) => c.remainingValue);
     add('parcelas', 'info', `Parcelas já assumidas: ${brl(monthly)} neste mês`, `${cts.length} parcelamento(s) ativos. É um compromisso já assumido, não um excesso: ainda restam ${brl(left)} a pagar nos próximos meses (inclui parcelas projetadas) e cada parcelamento termina na última parcela.`, monthly, left,
       cts.slice(0, 6).map((c) => ({ descr: `${c.name} (${c.current || '-'}/${c.total})`, amount: c.amount, date: null })), 'Esses valores já estão contratados; quem pesa nas próximas faturas pode ser visto na página Parcelas, e novos parcelamentos entram por cima deles.', { yearlyBasis: 'restante' });
   }
@@ -186,14 +187,14 @@ function buildInsights(ctx) {
   // 9. Gastos formiga
   const ants = spent.filter((t) => t.amount <= 30 && !(t.inst_total > 1) && !['Taxas e juros', 'Assinaturas', 'Assinaturas e digital', 'Serviços digitais avulsos'].includes(t.category));
   if (real && ants.length >= 5) {
-    const s = sum(ants); const by = {}; for (const t of ants) { const b = by[t.merchant] = by[t.merchant] || { a: 0, n: 0 }; b.a += t.amount; b.n++; }
+    const s = sum(ants); const by = {}; for (const t of ants) { const b = by[t.merchant] = by[t.merchant] || { a: 0, n: 0 }; b.a += M.toCents(t.amount); b.n++; }
     add('formiga', 'info', `Gastos pequenos somam ${brl(s)} em ${ants.length} compras`, `Compras de até R$ 30,00 passam despercebidas, mas somam ${brl(s)} no mês (${brl(s * 12)} em 12 meses, se repetir todo mês).`, s, s * 12,
-      Object.entries(by).map(([d, b]) => ({ descr: `${d} (${b.n}x)`, amount: r2(b.a), date: null })).sort((a, b) => b.amount - a.amount).slice(0, 5), 'Dá para olhar quais se repetem e decidir quais valem a pena.');
+      Object.entries(by).map(([d, b]) => ({ descr: `${d} (${b.n}x)`, amount: M.fromCents(b.a), date: null })).sort((a, b) => b.amount - a.amount).slice(0, 5), 'Dá para olhar quais se repetem e decidir quais valem a pena.');
   }
 
   // 10. Concentração por cartão e 11. limite
   const cards = (ctx.byCard || []).filter((c) => c.total > 0 && c.realInvoice);
-  const tot = cards.reduce((a, c) => a + c.total, 0);
+  const tot = M.sumReais(cards, (c) => c.total);
   if (real && cards.length >= 2 && tot > 0) {
     const top = cards.slice().sort((a, b) => b.total - a.total)[0]; const share = (top.total / tot) * 100;
     if (share >= 70) add('concentracao-cartao', 'info', `${Math.round(share)}% do gasto está em um cartão (${top.name})`, `${top.name} concentra ${brl(top.total)} de ${brl(tot)} nas faturas do mês.`, 0, 0, cards.map((c) => ({ descr: c.name, amount: c.total, date: c.dueDate || null })), 'O vencimento e o limite desse cartão são os pontos a acompanhar.', { yearlyBasis: 'nenhuma' });
@@ -231,7 +232,7 @@ function buildInsights(ctx) {
   if (real && ctx.prevMonth) {
     const prev = new Map((ctx.prevByCard || []).filter((c) => c.realInvoice && !c.open).map((c) => [c.id, c]));
     const both = (ctx.byCard || []).filter((c) => c.realInvoice && !c.open && prev.has(c.id));
-    const cur = r2(both.reduce((a, c) => a + c.total, 0)), old = r2(both.reduce((a, c) => a + prev.get(c.id).total, 0)); const diff = r2(cur - old);
+    const cur = M.sumReais(both, (c) => c.total), old = M.sumReais(both, (c) => prev.get(c.id).total); const diff = M.addReais(cur, -old);
     if (both.length && old > 0 && diff >= 100 && diff / old >= 0.15) {
       add('aumento', 'warning', `Faturas ${brl(diff)} maiores que no mês anterior (+${Math.round((diff / old) * 100)}%)`, `Nos cartões com fatura real nos dois meses: ${brl(old)} em ${ctx.prevMonth} contra ${brl(cur)} agora. Se mantido todo mês, são ${brl(diff * 12)} a mais por ano.`, diff, diff * 12,
         both.map((c) => ({ descr: c.name, amount: r2(c.total - prev.get(c.id).total), date: c.dueDate || null })).filter((e) => e.amount > 0), 'Comparar os lançamentos dos dois meses mostra o que mudou.');

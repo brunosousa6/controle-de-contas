@@ -2,10 +2,11 @@
 // Limites de crédito: grupos compartilhados (um limite para vários cartões), uso informado pelo usuário e conciliação com os extratos.
 // Cada "pool" (grupo ou cartão sem grupo) conta UMA vez nos totais; o limite de um grupo nunca é somado por cartão.
 const L = require('./lib');
+const M = require('./money');
 
-const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+const r2 = M.round2;
 const r1 = (n) => Math.round(n * 10) / 10;
-const signed = (r) => (r.kind === 'estorno' ? -r.amount : r.amount);
+const signedC = (r) => (r.kind === 'estorno' ? -M.toCents(r.amount) : M.toCents(r.amount)); // centavos inteiros (estorno abate)
 // Tolerância da conciliação: o maior entre R$ 50 e 2% do usado informado.
 const tolerance = (used) => Math.max(50, r2(0.02 * Math.abs(used || 0)));
 
@@ -58,14 +59,15 @@ function compute(db, todayISO) {
       if (!ids.has(t.card_id)) continue;
       const open = t.due_date ? t.due_date >= ref : t.month >= ref.slice(0, 7);
       if (!open) continue;
-      byMonth[t.month] = (byMonth[t.month] || 0) + signed(t);
+      byMonth[t.month] = (byMonth[t.month] || 0) + signedC(t); // centavos
       // item a item: parcelas projetadas (ainda não listadas), fatura aberta/parcial ("Próxima Fatura") e faturas fechadas
-      kinds[t.projected ? 'futuras' : t.pending ? 'processamento' : (!t.manual && t.due_real === 0 ? 'abertas' : 'fechadas')] += signed(t);
+      kinds[t.projected ? 'futuras' : t.pending ? 'processamento' : (!t.manual && t.due_real === 0 ? 'abertas' : 'fechadas')] += signedC(t);
     }
     const months = Object.keys(byMonth).sort();
-    const known = { total: r2(months.reduce((a, m) => a + byMonth[m], 0)), asOf: ref, invoiceMonth: ref.slice(0, 7), invoice: r2(byMonth[ref.slice(0, 7)] || 0), future: 0, byMonth: months.map((m) => ({ month: m, value: r2(byMonth[m]) })),
-      items: [{ key: 'fechadas', label: 'Faturas fechadas', value: r2(kinds.fechadas) }, { key: 'abertas', label: 'Faturas abertas (parciais)', value: r2(kinds.abertas) }, { key: 'processamento', label: 'Lançamentos em processamento', value: r2(kinds.processamento) }, { key: 'futuras', label: 'Parcelas futuras ainda não listadas', value: r2(kinds.futuras) }] };
-    known.future = r2(known.total - known.invoice);
+    const totalC = months.reduce((a, m) => a + byMonth[m], 0), invoiceC = byMonth[ref.slice(0, 7)] || 0;
+    const known = { total: M.fromCents(totalC), asOf: ref, invoiceMonth: ref.slice(0, 7), invoice: M.fromCents(invoiceC), future: 0, byMonth: months.map((m) => ({ month: m, value: M.fromCents(byMonth[m]) })),
+      items: [{ key: 'fechadas', label: 'Faturas fechadas', value: M.fromCents(kinds.fechadas) }, { key: 'abertas', label: 'Faturas abertas (parciais)', value: M.fromCents(kinds.abertas) }, { key: 'processamento', label: 'Lançamentos em processamento', value: M.fromCents(kinds.processamento) }, { key: 'futuras', label: 'Parcelas futuras ainda não listadas', value: M.fromCents(kinds.futuras) }] };
+    known.future = M.fromCents(totalC - invoiceC);
     const reported = base.usedReported !== null && base.usedReported !== undefined;
     const usedValue = reported ? base.usedReported : known.total;
     const limit = base.limit > 0 ? base.limit : null;
@@ -75,19 +77,19 @@ function compute(db, todayISO) {
     const external = extVal ? { value: r2(extVal), note: base.externalNote || 'Cartão da conta conjunta', calculatedWith: base.externalRef ?? null, needsReview: !!stale } : null;
     let reconciliation = null;
     if (reported) {
-      const diff = r2(base.usedReported - known.total - extVal); const tol = tolerance(base.usedReported);
+      const diff = M.fromCents(M.toCents(base.usedReported) - totalC - M.toCents(extVal)); const tol = tolerance(base.usedReported);
       reconciliation = { status: stale ? 'nova-posicao' : Math.abs(diff) <= tol ? 'confere' : diff > 0 ? 'faltam-extratos' : 'extratos-maiores', diff, tolerance: tol };
     }
     return { ...base, cards: members.map((c) => ({ id: c.id, name: c.name })), cardIds: members.map((c) => c.id), limit, usedValue, usedBasis: reported ? 'informado' : 'estimado',
-      usedPct: limit ? r1((usedValue / limit) * 100) : null, free: limit ? r2(limit - usedValue) : null, known, reconciliation, external,
+      usedPct: limit ? r1((usedValue / limit) * 100) : null, free: limit ? M.addReais(limit, -usedValue) : null, known, reconciliation, external,
       usedSplit: external ? { total: usedValue, yours: known.total, external: external.value } : null };
   };
   const pools = [];
   for (const g of groups) pools.push(build({ key: `grupo-${g.id}`, kind: 'group', id: g.id, name: g.name, limit: g.limit_value, usedReported: g.used_reported, reportedAt: g.reported_at, externalUsed: g.external_used, externalNote: g.external_note, externalRef: g.external_ref }, cards.filter((c) => c.limit_group_id === g.id)));
   for (const c of cards) if (!c.limit_group_id && c.limit_value > 0) pools.push(build({ key: `card-${c.id}`, kind: 'card', id: c.id, name: c.name, limit: c.limit_value, usedReported: c.used_reported, reportedAt: c.reported_at }, [c]));
   const withLimit = pools.filter((p) => p.limit);
-  const sum = (k) => r2(withLimit.reduce((a, p) => a + (p[k] || 0), 0));
-  const totals = { limit: sum('limit'), usado: sum('usedValue'), livre: r2(sum('limit') - sum('usedValue')), pools: withLimit.length, estimados: withLimit.filter((p) => p.usedBasis === 'estimado').length,
+  const sum = (k) => M.sumReais(withLimit, (p) => p[k] || 0);
+  const totals = { limit: sum('limit'), usado: sum('usedValue'), livre: M.addReais(sum('limit'), -sum('usedValue')), pools: withLimit.length, estimados: withLimit.filter((p) => p.usedBasis === 'estimado').length,
     note: 'Cada grupo de limite conta uma vez; o limite compartilhado não é somado por cartão.' };
   totals.usedPct = totals.limit ? r1((totals.usado / totals.limit) * 100) : null;
   return { pools, totals };
@@ -145,7 +147,7 @@ function updateGroup(db, id, b) {
   if (b.recalc_external === true) {
     if (n.used_reported === null || n.used_reported === undefined) return { error: 'Informe o usado do limite para recalcular a parte da conta conjunta.' };
     const p = compute(db, require('./clock').todayISO()).pools.find((x) => x.kind === 'group' && x.id === id);
-    const rest = r2(n.used_reported - p.known.total);
+    const rest = M.addReais(n.used_reported, -p.known.total);
     db.prepare('UPDATE limit_groups SET external_used=?, external_ref=? WHERE id=?').run(rest > 0 ? rest : null, rest > 0 ? n.used_reported : null, id);
   }
   return { group: getGroup(db, id) };

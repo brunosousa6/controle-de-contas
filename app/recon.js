@@ -1,6 +1,7 @@
 'use strict';
 // Central de revisão da conciliação (3.3): lista os itens persistidos (recon_items) e executa as ações do usuário (Confirmar, Vincular, Ignorar, Desfazer).
 // Toda baixa passa por cashflow.mark (com a origem em auto_marks.by_user=1), então "Desfazer" no Saldo e aqui usam o mesmo mecanismo de lápide.
+const M = require('./money');
 const Cash = require('./cashflow');
 const R = require('./reconcile');
 
@@ -40,7 +41,7 @@ function settle(db, it, keys, today, reason) {
   const evs = openEvents(db, today); const by = new Map(evs.map((e) => [e.key, e]));
   const want = it.kind === 'entrada' ? (e) => e.kind === 'receita' : (e) => OUT.has(e.kind);
   for (const k of keys) { const e = by.get(k); if (!e) return fail('Compromisso não encontrado no fluxo atual.', 404); if (e.paid) return fail('Este compromisso já está baixado.', 409); if (!want(e)) return fail('O compromisso não combina com o tipo da linha do extrato.'); }
-  const sum = keys.reduce((a, k) => a + Math.abs(by.get(k).amount), 0); const diff = Math.round((it.row_amount - sum) * 100) / 100;
+  const diff = M.fromCents(M.toCents(it.row_amount) - M.sumCents(keys, (k) => Math.abs(by.get(k).amount))); // centavos inteiros
   const ok = R.applyKeys(db, keys, { uid: it.row_uid, date: it.row_date, amount: it.row_amount, desc: it.row_desc, diff }, { today, file: it.file, byUser: 1 });
   if (ok.length !== keys.length) return fail('Não foi possível marcar o compromisso como pago.', 409);
   db.prepare('UPDATE recon_items SET diff=?, kind=? WHERE id=?').run(diff, it.kind === 'entrada' ? 'entrada' : 'pagamento', it.id);

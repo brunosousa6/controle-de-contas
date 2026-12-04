@@ -17,8 +17,9 @@ const Clock = require('./clock');
 const InvGap = require('./invoicegap');
 
 const MIN_CLOSED = 6;
-const cents = (n) => Math.round((Number(n) + Number.EPSILON) * 100);
-const reais = (c) => Math.round(c) / 100;
+const M = require('./money'); // centavos inteiros (política única de arredondamento)
+const cents = M.toCents;
+const reais = M.fromCents;
 const mIdx = (m) => +m.slice(0, 4) * 12 + (+m.slice(5, 7) - 1);
 const qc = (xs, q) => Math.round(Fc.quantile(xs, q)); // quantil em centavos inteiros
 const SEED = 20261203, SCENARIOS = 2000; // semente e nº de cenários fixos: o mesmo histórico dá sempre a mesma faixa

@@ -77,7 +77,12 @@ const EXTRA_COLS = {
   auto_marks: [['by_user', 'INTEGER NOT NULL DEFAULT 0']],
   sessions: [['last_seen', 'INTEGER']], // expiração por inatividade (3.5); NULL = sessão anterior à coluna (conta como vista agora)
 };
-const INDEXES = 'CREATE INDEX IF NOT EXISTS ix_tx_month ON tx(month); CREATE INDEX IF NOT EXISTS ix_tx_card ON tx(card_id); CREATE INDEX IF NOT EXISTS ix_recon_state ON recon_items(state);';
+// Índices (idempotentes, só aditivos; sem FOREIGN KEY, que exigiria reconstruir tabelas). Os da 3.4 cobrem consultas quentes: fatura por cartão+mês (créditos/limites), lançamentos por arquivo (reimportação),
+// contrato de parcelas, importações por cartão+mês, baixas automáticas por linha do extrato, vínculos de assinatura por uid e origens por conta.
+const INDEXES = `CREATE INDEX IF NOT EXISTS ix_tx_month ON tx(month); CREATE INDEX IF NOT EXISTS ix_tx_card ON tx(card_id); CREATE INDEX IF NOT EXISTS ix_recon_state ON recon_items(state);
+CREATE INDEX IF NOT EXISTS ix_tx_card_month ON tx(card_id, month); CREATE INDEX IF NOT EXISTS ix_tx_file ON tx(file); CREATE INDEX IF NOT EXISTS ix_tx_instkey ON tx(inst_key);
+CREATE INDEX IF NOT EXISTS ix_imports_card_month ON imports(card_id, month); CREATE INDEX IF NOT EXISTS ix_auto_row ON auto_marks(row_uid);
+CREATE INDEX IF NOT EXISTS ix_reclinks_uid ON rec_links(uid); CREATE INDEX IF NOT EXISTS ix_origins_account ON account_origins(account_id); CREATE INDEX IF NOT EXISTS ix_recon_file ON recon_items(file);`;
 
 function openDb(file) {
   const db = new DatabaseSync(file);

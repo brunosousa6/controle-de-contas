@@ -11,8 +11,9 @@ const WINDOW_DAYS = 7;
 const STATUS = ['sugerida', 'ativa', 'pausada', 'cancelada'];
 const MODES = ['fixo', 'variavel'], FREQS = ['mensal', 'anual'];
 const MONTH_RE = { test: (s) => L.isYM(s) }; // 01–12 e ano plausível
-const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
-const cents = (n) => Math.round((Number(n) + Number.EPSILON) * 100);
+const M = require('./money'); // centavos inteiros (política única de arredondamento)
+const r2 = M.round2;
+const cents = M.toCents;
 const dayDiff = (a, b) => Math.abs(Math.round((Date.UTC(+a.slice(0, 4), +a.slice(5, 7) - 1, +a.slice(8, 10)) - Date.UTC(+b.slice(0, 4), +b.slice(5, 7) - 1, +b.slice(8, 10))) / 864e5));
 const atDay = (ym, d) => `${ym}-${L.pad(Math.min(d, L.daysIn(+ym.slice(0, 4), +ym.slice(5, 7))))}`;
 const monthsDiff = (a, b) => (+b.slice(0, 4) - +a.slice(0, 4)) * 12 + (+b.slice(5, 7) - +a.slice(5, 7));

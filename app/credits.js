@@ -7,8 +7,9 @@
 //  - o que sobra é o "crédito disponível", com a data do saldo e o aviso de conferir no app do banco;
 //  - pagamento de fatura (kind 'pagamento') não é crédito: só o saldo da fatura conta, então estorno já líquido no saldo não é abatido duas vezes.
 const L = require('./lib');
+const M = require('./money');
 
-const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+const r2 = M.round2;
 const isoOf = (d) => (/^\d{8}$/.test(String(d || '')) && d !== '00000000' ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}` : (/^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) ? d : null));
 
 function originOf(db, cardId, month) {
@@ -28,18 +29,18 @@ function compute(db, { totals = new Map(), horizon = null } = {}) {
   }
   for (const [cardId, inv] of last) {
     if (!(inv.balance > 0)) continue; // saldo devedor ou zero: nada de crédito (Jan/26, pagamento com saldo -0.00)
-    let rest = r2(inv.balance); const used = [];
+    let restC = M.toCents(inv.balance); const used = []; // tudo em centavos inteiros; reais só na saída
     const months = [...new Set([...totals.keys()].filter((k) => k.startsWith(`${cardId}|`)).map((k) => k.split('|')[1]).filter((m) => m > inv.month))].sort();
     for (const m of months) {
       if (horizon && m > horizon) break;
-      const t = totals.get(`${cardId}|${m}`) || 0; const take = r2(Math.min(rest, Math.max(0, t)));
-      if (take > 0) { used.push({ month: m, used: take, invoice: r2(t) }); rest = r2(rest - take); }
-      if (rest <= 0) break;
+      const tC = M.toCents(totals.get(`${cardId}|${m}`) || 0); const takeC = Math.min(restC, Math.max(0, tC));
+      if (takeC > 0) { used.push({ month: m, used: M.fromCents(takeC), invoice: M.fromCents(tC) }); restC -= takeC; }
+      if (restC <= 0) break;
     }
     const date = isoOf(inv.balance_date) || inv.due_date || null;
     out.set(cardId, {
-      available: rest, original: r2(inv.balance), invoiceMonth: inv.month, dueDate: inv.due_date || null, balanceDate: date, file: inv.file, origin: originOf(db, cardId, inv.month),
-      used, usedTotal: r2(used.reduce((a, u) => a + u.used, 0)),
+      available: M.fromCents(restC), original: r2(inv.balance), invoiceMonth: inv.month, dueDate: inv.due_date || null, balanceDate: date, file: inv.file, origin: originOf(db, cardId, inv.month),
+      used, usedTotal: M.sumReais(used, (u) => u.used),
       note: `Dado da fatura de ${inv.month.slice(5)}/${inv.month.slice(0, 4)}${date ? ` (saldo de ${date.split('-').reverse().join('/')})` : ''}. Confira no app do banco. O crédito abate só a próxima fatura deste cartão; não é receita nem dinheiro em conta.`,
     });
   }
