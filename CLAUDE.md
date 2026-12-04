@@ -37,6 +37,7 @@ Direção do produto: `docs/CONTROLE_DE_CONTAS_PLANO_DE_EVOLUCAO.md`. Ele é exe
 |---|---|---|
 | RTK 1.2.0 | ativo (hook no terminal) | já reduz a saída dos comandos |
 | context-mode | ativo | saídas grandes são indexadas; use buscas |
-| Graphify (`graphifyy` 0.9.108, Python) | disponível | `python -m graphify extract app --code-only` (só AST local, sem LLM) gera `app/graphify-out/graph.json`; consulte com `python -m graphify explain "<símbolo>" --graph app/graphify-out/graph.json` e `query`/`path`. Atualize com `python -m graphify update app` depois de mudanças grandes |
-| Superpowers | instalado só para outro projeto; indisponível aqui | o fluxo equivalente (plano → teste → implementação → validação) segue o ciclo do plano §13.1 |
-| Caveman | não instalado | respostas curtas por disciplina; instalar exige a ação do usuário (`/plugin`) |
+| Graphify (`graphifyy` 0.9.108, Python) | disponível (CLI) | `python -m graphify extract app --code-only` (só AST local, sem LLM) gera `app/graphify-out/graph.json`; consulte com `python -m graphify explain "<símbolo>" --graph app/graphify-out/graph.json` e `query`/`path`. Atualize com `python -m graphify update app` depois de mudanças grandes |
+| Superpowers 7.0.2 | instalado neste projeto (`.claude/settings.json`) | skills de planejamento, TDD, debug e verificação; use no ciclo de cada tarefa |
+| Caveman 5.1.0 | instalado neste projeto | modo de comunicação comprimida; hooks Node locais (sem rede); vale também para os subagentes |
+| Skill graphify | instalada em `~/.claude/skills/graphify` | use **só** `--code-only`/`update` (AST local): o modo completo manda documentos para um LLM, o que este projeto proíbe para dados pessoais |
