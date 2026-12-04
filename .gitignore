@@ -18,3 +18,6 @@ docs/superpowers/
 
 # o exemplo de configuração (sem segredos) vai para o Git
 !.env.example
+
+# grafo local do código (graphify)
+graphify-out/
