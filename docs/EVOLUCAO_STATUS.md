@@ -14,7 +14,8 @@ Este arquivo nunca contém valores financeiros reais. Ele serve de memória para
 | Tabelas | 22 (contagens registradas só no backup local; nada pessoal aqui) |
 | Páginas do frontend | 13: account, alerts, cards, categories, forecasts, imports, income, inst, loans, overview, saldo, subs, tx |
 | Rotas HTTP | cerca de 40 em `app/server.js` (bind 127.0.0.1) |
-| Testes na baseline | 313 aprovados, 0 falhos (suíte completa, `--test-concurrency=1`, com dados locais) |
+| Testes na baseline | 313 aprovados, 0 falhos (suíte completa, `--test-concurrency=1`, com dados locais). Depois da Fase 1.1: 324 no total (71 públicos + locais) |
+| Testes locais | `app/test/local/` e `app/seed.local.js` ficam fora do Git e rodam só nesta máquina |
 
 ## Tabela de execução
 
@@ -23,8 +24,8 @@ Este arquivo nunca contém valores financeiros reais. Ele serve de memória para
 | 0 | Inventário e ambiente | Validado | tabela acima | — |
 | 0 | Backup consistente e integridade | Validado | VACUUM INTO + integrity_check ok | — |
 | 0 | Ambiente de teste isolado | Implementado | helpers de teste usam `:memory:` e pastas temporárias | registrar o smoke test em porta alternativa |
-| 1 | 3.1 Dados pessoais fora do código (seeds, testes, docs) | Em execução | agente de sanitização | auditoria por grep, depois a suíte pública sem os arquivos locais |
-| 1 | Histórico do GitHub com dados pessoais | Pendente de autorização | o repositório remoto ainda tem os commits antigos | o usuário autoriza apagar/recriar o repositório ou o force push |
+| 1 | 3.1 Dados pessoais fora do código (seeds, testes, docs) | Validado | auditoria: 630 valores reais do banco cruzados com os arquivos versionados = 0 ocorrências pessoais; suíte pública sem arquivos locais 71/71; suíte completa 324/324 | — |
+| 1 | Histórico do GitHub com dados pessoais | Validado | com autorização do usuário: repositório apagado e recriado privado com 1 commit sanitizado; o SHA antigo não existe mais no remoto. O histórico antigo fica só local, nas branches `historico-privado-*` (nunca enviar) | o usuário decide quando tornar público |
 | 1 | 3.2 Vínculo extrato ↔ conta (sem fallback silencioso) | A fazer | — | — |
 | 1 | 3.3 Conciliação com estados e central de revisão | A fazer | — | — |
 | 1 | 3.4 Centavos e migrações | A fazer | — | — |
@@ -33,4 +34,4 @@ Este arquivo nunca contém valores financeiros reais. Ele serve de memória para
 | 2–9 | ver plano | A fazer | — | — |
 
 ## Bloqueios
-- O GitHub (`main`) ainda contém dados pessoais no histórico. Não deixe o repositório público até que a limpeza seja concluída e autorizada.
+- Nenhum no momento. O repositório remoto é privado e sanitizado.
