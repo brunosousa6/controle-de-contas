@@ -1,0 +1,17 @@
+# segredos
+.env
+.env.*
+# dados pessoais (extratos, faturas, banco local e backups)
+Dados Base/
+backups/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.log
+# cópias antigas de desenvolvimento
+trabalho/
+node_modules/
+# semente pessoal do dono, testes com dados reais e planos locais (nada disto vai para o repositório público)
+app/seed.local.js
+app/test/local/
+docs/superpowers/

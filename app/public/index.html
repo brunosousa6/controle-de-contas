@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Controle de Contas</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231b64be'/%3E%3Cpath d='M7 22l6-7 5 4 7-10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+</head>
+<body>
+<a class="skip" href="#view">Ir para o conteúdo</a>
+<div id="login" class="login hidden">
+  <form id="loginForm" class="login-card" autocomplete="on">
+    <div class="mark" id="loginMark"></div>
+    <h1>Controle de Contas</h1>
+    <p class="muted">Entre para ver suas finanças. Os dados ficam só neste computador.</p>
+    <label>Usuário<input name="username" autocomplete="username" required autofocus></label>
+    <label>Senha<input name="password" type="password" autocomplete="current-password" required></label>
+    <div id="loginErr" class="err" role="alert"></div>
+    <button class="btn primary" type="submit">Entrar</button>
+  </form>
+</div>
+<div id="app" class="app hidden">
+  <aside class="side" id="side" aria-label="Menu principal">
+    <div class="side-in">
+      <div class="brand"><span class="mark" id="brandMark"></span> Controle de Contas</div>
+      <nav id="nav" aria-label="Páginas"></nav>
+      <div class="side-foot">
+        <span id="whoami" class="side-who"></span>
+        <button id="themeBtn" class="btn" type="button"></button>
+        <button id="logout" class="btn" type="button">Sair</button>
+      </div>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+  <main class="main">
+    <header class="top">
+      <div class="row" style="display:flex;gap:10px;align-items:center">
+        <button id="menuBtn" class="btn icon menu-btn" type="button" aria-label="Abrir menu" aria-expanded="false" aria-controls="side"></button>
+        <h2 id="title" tabindex="-1"></h2>
+      </div>
+      <div class="ctrls" id="ctrls">
+        <div class="ctrl" id="monthpick">
+          <label for="monthSel" style="font-size:12px;color:var(--text-3)">Fatura com vencimento em</label>
+          <div class="row">
+            <button id="prevM" class="btn icon" type="button" aria-label="Mês anterior"></button>
+            <select id="monthSel"></select>
+            <button id="nextM" class="btn icon" type="button" aria-label="Próximo mês"></button>
+            <span id="projBadge" class="badge warn hidden">projetado</span>
+          </div>
+        </div>
+        <div class="ctrl" id="cardpick">
+          <label for="cardSel" style="font-size:12px;color:var(--text-3)">Cartão</label>
+          <select id="cardSel"></select>
+        </div>
+      </div>
+    </header>
+    <div id="view" aria-live="polite"></div>
+  </main>
+</div>
+<div id="toast" class="toast hidden" role="status"></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

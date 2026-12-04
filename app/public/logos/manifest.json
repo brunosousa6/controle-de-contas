@@ -1,0 +1,266 @@
+[
+  {
+    "key": "wellhub",
+    "name": "Wellhub",
+    "file": "wellhub-1536.webp",
+    "color": "#000000",
+    "patterns": [
+      "WELLHUB"
+    ]
+  },
+  {
+    "key": "ifood",
+    "name": "iFood",
+    "file": "ifood.svg",
+    "color": "#EA1D2C",
+    "patterns": [
+      "IFOOD",
+      "IFD "
+    ]
+  },
+  {
+    "key": "uber",
+    "name": "Uber",
+    "file": "uber.svg",
+    "color": "#000000",
+    "patterns": [
+      "UBER TRIP",
+      "UBER UBER"
+    ]
+  },
+  {
+    "key": "mercadolivre",
+    "name": "Mercado Livre",
+    "file": "mercado-libre-thumbnail--1538x1510--b612412b.webp",
+    "color": "#FFE600",
+    "patterns": [
+      "MERCADOLIV",
+      "MERCADO LIVRE",
+      "MELIMAIS"
+    ]
+  },
+  {
+    "key": "mercadopago",
+    "name": "Mercado Pago",
+    "file": "mercadopago.svg",
+    "color": "#009EE3",
+    "patterns": [
+      "MERCADOPAGO",
+      "MERCADO PAGO"
+    ]
+  },
+  {
+    "key": "nubank",
+    "name": "Nubank",
+    "file": "nubank.jpg",
+    "color": "#820AD1",
+    "patterns": [
+      "NUBANK"
+    ]
+  },
+  {
+    "key": "bb",
+    "name": "Banco do Brasil",
+    "file": "bb.png",
+    "color": "#FAE100",
+    "patterns": [
+      "BANCO DO BRASIL"
+    ]
+  },
+  {
+    "key": "visa",
+    "name": "Visa",
+    "file": "visa.png",
+    "color": "#1A1F71",
+    "patterns": [
+      "VISA"
+    ]
+  },
+  {
+    "key": "mastercard",
+    "name": "Mastercard",
+    "file": "mastercard.svg",
+    "color": "#EB001B",
+    "patterns": [
+      "MASTERCARD"
+    ]
+  },
+  {
+    "key": "elo",
+    "name": "Elo",
+    "file": "elo.png",
+    "color": "#0B3B33",
+    "patterns": [
+      "ELO CARD",
+      "CARTAO ELO"
+    ]
+  },
+  {
+    "key": "amazon",
+    "name": "Amazon",
+    "file": "amazon.png",
+    "color": "#FF9900",
+    "patterns": [
+      "AMAZON"
+    ]
+  },
+  {
+    "key": "chatgpt",
+    "name": "ChatGPT",
+    "file": "chatgpt.png",
+    "color": "#10A37F",
+    "patterns": [
+      "CHATGP",
+      "OPENAI"
+    ]
+  },
+  {
+    "key": "shopee",
+    "name": "Shopee",
+    "file": "shopee.svg",
+    "color": "#EE4D2D",
+    "patterns": [
+      "SHOPEE"
+    ]
+  },
+  {
+    "key": "havan",
+    "name": "Havan",
+    "file": "havan.svg",
+    "color": "#0C3BDD",
+    "patterns": [
+      "HAVAN"
+    ]
+  },
+  {
+    "key": "loccitane",
+    "name": "L'Occitane",
+    "file": "loccitane.svg",
+    "color": "#3F2B2E",
+    "patterns": [
+      "LOCCITANE"
+    ]
+  },
+  {
+    "key": "raia",
+    "name": "Raia Drogasil",
+    "file": "raia.png",
+    "color": "#00A859",
+    "patterns": [
+      "RAIA DROGASIL"
+    ]
+  },
+  {
+    "key": "nissei",
+    "name": "Nissei",
+    "file": "nissei.png",
+    "color": "#E30613",
+    "patterns": [
+      "DROGARIAS NISSEI",
+      "NISCURITIBA"
+    ]
+  },
+  {
+    "key": "dolcegusto",
+    "name": "Dolce Gusto",
+    "file": "dolcegusto.png",
+    "color": "#000000",
+    "patterns": [
+      "DOLCEGUSTO",
+      "DOLCE GUSTO"
+    ]
+  },
+  {
+    "key": "livelo",
+    "name": "Livelo",
+    "file": "livelo.svg",
+    "color": "#FF0A8C",
+    "patterns": [
+      "LIVELO"
+    ]
+  },
+  {
+    "key": "veloe",
+    "name": "Veloe",
+    "file": "veloe.svg",
+    "color": "#24206B",
+    "patterns": [
+      "VELOE"
+    ]
+  },
+  {
+    "key": "organizze",
+    "name": "Organizze",
+    "file": "organizze.png",
+    "color": "#16C64F",
+    "patterns": [
+      "ORGANIZZE"
+    ]
+  },
+  {
+    "key": "pier",
+    "name": "Pier",
+    "file": null,
+    "color": "#000000",
+    "patterns": [
+      "PIER SEGUR"
+    ]
+  },
+  {
+    "key": "bbseguros",
+    "name": "BB Seguros",
+    "file": "bbseguros.svg",
+    "color": "#465EFF",
+    "patterns": [
+      "BB SEGUROS"
+    ]
+  },
+  {
+    "key": "festval",
+    "name": "Festval",
+    "file": "festval.png",
+    "color": "#000000",
+    "patterns": [
+      "FESTVAL"
+    ]
+  },
+  {
+    "key": "hevy",
+    "name": "Hevy",
+    "file": "hevy.svg",
+    "color": "#000000",
+    "patterns": [
+      "HEVY"
+    ]
+  },
+  {
+    "key": "lightroom",
+    "name": "Adobe Lightroom",
+    "file": "ligthroom.png",
+    "color": "#31A8FF",
+    "patterns": [
+      "LIGHTR",
+      "ADOBE"
+    ]
+  },
+  {
+    "key": "brasilparalelo",
+    "name": "Brasil Paralelo",
+    "file": "brasilparalelo.svg",
+    "color": "#000000",
+    "patterns": [
+      "BRASIL PARALELO",
+      "BRASILPARALELO",
+      "BRASIL PARAL"
+    ]
+  },
+  {
+    "key": "google",
+    "name": "Google",
+    "file": "google.png",
+    "color": "#4285F4",
+    "patterns": [
+      "GOOGLE"
+    ]
+  }
+]
