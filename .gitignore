@@ -15,3 +15,6 @@ node_modules/
 app/seed.local.js
 app/test/local/
 docs/superpowers/
+
+# o exemplo de configuração (sem segredos) vai para o Git
+!.env.example

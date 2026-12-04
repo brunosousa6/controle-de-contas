@@ -1,0 +1,26 @@
+Mercado Pago
+Titular Exemplo Silva
+Vencimento: 10/01/2027
+R$ 230,00   10/01/2027   R$ 2.000,00
+Resumo da fatura
+Total da fatura de novembro                 R$ 100,00
+Pagamentos e créditos devolvidos            R$ 120,00
+Consumos de 01/12 a 31/12                   R$ 250,00
+Juros do mês anterior                       R$ 0,00
+Tarifas e encargos                          R$ 0,00
+Multas por atraso                           R$ 0,00
+Total                                       R$ 240,00
+
+Detalhes de consumo
+Movimentações na fatura
+Data   Movimentações                              Valor
+05/12  Pagamento da fatura de novembro            R$ 100,00
+06/12  Crédito concedido                          R$ 20,00
+
+Cartão Visa [************1234]
+Data   Descrição                                  Valor
+12/12  LOJA EXEMPLO                               R$ 150,00
+05/12  LOJA TESTE Parcela 2 de 3                  R$ 100,00
+Total                                             R$ 250,00
+
+Parcele a fatura em até 12x

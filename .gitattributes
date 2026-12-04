@@ -1,0 +1,2 @@
+# fixtures sintéticas: bytes exatos (sem conversão de fim de linha) para o resultado ser igual no Windows e no Linux
+app/test/fixtures/** -text

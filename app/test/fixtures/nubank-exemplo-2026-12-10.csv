@@ -1,0 +1,11 @@
+date,title,amount
+2026-11-03,"Mercado Exemplo",52.30
+2026-11-07,"Loja Teste - Parcela 2/3",120.00
+2026-11-12,"Stream Exemplo",19.90
+2026-11-12,"Stream Exemplo",19.90
+2026-11-20,"Estorno Loja Teste",-30.00
+2026-11-25,"Pagamento recebido",-500.00
+2026-11-26,"Padaria Exemplo",10.00
+2026-13-40,"Data impossivel",5.00
+2026-11-27,"",8.00
+2026-11-28,"Valor ilegivel",abc

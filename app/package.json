@@ -4,7 +4,9 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test --test-concurrency=1 \"test/*.test.js\" \"test/local/*.test.js\""
+    "test": "node scripts/run-tests.js",
+    "test:public": "node scripts/run-tests.js --public",
+    "privacy-check": "node scripts/privacy-check.js"
   },
   "keywords": [],
   "author": "",
@@ -12,5 +14,8 @@
   "type": "commonjs",
   "dependencies": {
     "chart.js": "^4.6.2"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }

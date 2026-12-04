@@ -75,6 +75,7 @@ const EXTRA_COLS = {
   imports: [['card_id', 'INTEGER'], ['month', 'TEXT'], ['due_date', 'TEXT'], ['open', 'INTEGER NOT NULL DEFAULT 0'], ['account_id', 'INTEGER'], ['origin_id', 'INTEGER'], ['recon_error', 'TEXT']],
   account_balances: [['source', 'TEXT'], ['prev_balance', 'REAL']], // source: NULL = legado/desconhecido, 'manual' = informado na tela, senão o arquivo do extrato
   auto_marks: [['by_user', 'INTEGER NOT NULL DEFAULT 0']],
+  sessions: [['last_seen', 'INTEGER']], // expiração por inatividade (3.5); NULL = sessão anterior à coluna (conta como vista agora)
 };
 const INDEXES = 'CREATE INDEX IF NOT EXISTS ix_tx_month ON tx(month); CREATE INDEX IF NOT EXISTS ix_tx_card ON tx(card_id); CREATE INDEX IF NOT EXISTS ix_recon_state ON recon_items(state);';
 

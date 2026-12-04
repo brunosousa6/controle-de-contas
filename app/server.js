@@ -21,6 +21,7 @@ const InvGap = require('./invoicegap');
 const AutoBackup = require('./autobackup');
 const Inst = require('./installments');
 const Clock = require('./clock');
+const Backup = require('./backup');
 const { createAuth, MIN_PW } = require('./auth');
 const { createImporter } = require('./importer');
 const { buildInsights } = require('./insights');
@@ -37,6 +38,7 @@ const json = (res, code, obj, hdr = {}) => { res.writeHead(code, { 'Content-Type
 function body(req, limit = 8e6) {
   return new Promise((ok, no) => {
     const c = []; let n = 0; let dead = false;
+    const declared = Number(req.headers['content-length']); if (declared > limit) return no(new HttpError(413, 'Arquivo ou corpo grande demais')); // recusa antes de ler
     req.on('data', (d) => { if (dead) return; n += d.length; if (n > limit) { dead = true; no(new HttpError(413, 'Arquivo ou corpo grande demais')); } else c.push(d); });
     req.on('end', () => { if (!dead) ok(Buffer.concat(c)); }); req.on('error', no);
   });
@@ -69,10 +71,18 @@ function storeUpload(dir, name, buf) {
 
 function createApp({ dbPath, inboxDir, port, env = {}, testAllowed = false, syncMs = 5 * 60 * 1000, publicDir = PUBLIC, today = null, asyncPdf = false }) {
   Clock.setToday(testAllowed ? today : null); // relógio simulado SÓ em teste (TEST_TODAY junto com DB_PATH); em uso normal vale a data do sistema
+  // Pasta de cópias (automáticas, manuais, de segurança). Em modo de teste NUNCA cai na pasta real: fica ao lado do banco temporário; banco em memória não tem pasta.
+  const memDb = !dbPath || dbPath === ':memory:';
+  const backupDir = (env && env.AUTO_BACKUP_DIR) || (memDb ? null : testAllowed ? path.join(path.dirname(path.resolve(dbPath)), 'backups') : path.join(ROOT, 'backups', 'auto'));
+  // Restauração agendada pelo usuário: a troca do arquivo acontece AQUI, antes de abrir o banco (sem handle aberto e sem -wal/-shm velhos).
+  const restored = backupDir && !memDb ? Backup.applyPendingRestore({ dbPath, dir: backupDir, schemaVersion: DB.SCHEMA_VERSION }) : null;
+  if (restored) console.log(restored.ok ? `Restauração aplicada a partir de ${restored.from} (cópia de segurança do banco anterior: ${restored.preRestore || 'nenhuma'}).` : `Restauração NÃO aplicada: ${restored.error}`);
   const db = DB.openDb(dbPath);
   const mig = DB.migrate(db, { dbPath, inboxDir });
+  if (restored && restored.ok) Backup.patchStatus(backupDir, { lastRestore: { ...restored, migratedFrom: mig.migrated ? mig.from : null, schema: mig.version } });
   const imp = createImporter(db, inboxDir);
-  const auth = createAuth(db);
+  const posNum = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : d; };
+  const auth = createAuth(db, { idleMs: posNum(env && env.SESSION_IDLE_MIN, 7 * 1440) * 60000, maxMs: posNum(env && env.SESSION_MAX_DAYS, 30) * 864e5 });
   const first = auth.bootstrap({ env, testAllowed, envDirs: [ROOT, __dirname] });
   if (first) console.log(`Usuário inicial "${first.username}" criado (${first.from}).`);
   const q = (sql, ...a) => db.prepare(sql).all(...a);
@@ -116,7 +126,16 @@ function createApp({ dbPath, inboxDir, port, env = {}, testAllowed = false, sync
   if (asyncPdf) { imp.syncInbox({ pdf: 'skip' }); afterSync(); pdfReady = syncAsync().catch((e) => { if (!closed) console.error(e); }); } else sync();
   const timer = setInterval(() => { syncAsync().catch((e) => { if (!closed) console.error(e); }); }, syncMs); timer.unref();
   // Backup automático diário (Task 9 A4): desligado com DB_PATH de teste, a menos que AUTO_BACKUP=1; pasta própria (AUTO_BACKUP_DIR ou backups/auto), só avisa se falhar.
-  autoBackup = AutoBackup.schedule(db, { dir: (env && env.AUTO_BACKUP_DIR) || path.join(ROOT, 'backups', 'auto'), todayISO: () => Clock.todayISO(), env, testMode: testAllowed });
+  autoBackup = backupDir ? AutoBackup.schedule(db, { dir: backupDir, todayISO: () => Clock.todayISO(), env, testMode: testAllowed, onResult: (r) => Backup.recordAuto(backupDir, r) })
+    : { stop() {}, status: () => ({ enabled: false, dir: null, last: null, failed: null }), tick() {} };
+  // Estado do backup para a tela "Minha conta" (sem caminhos de arquivos pessoais além da pasta de cópias; nada de valores financeiros).
+  const backupStatus = () => {
+    const st = backupDir ? Backup.readStatus(backupDir) : {}; const as = autoBackup.status(); const mk = backupDir && !memDb ? Backup.readMarker(dbPath) : null;
+    return { dir: backupDir, available: !!backupDir && !memDb, autoEnabled: !!as.enabled, keep: AutoBackup.KEEP, schemaVersion: DB.SCHEMA_VERSION, confirmWord: Backup.CONFIRM_WORD, minPassword: Backup.MIN_BACKUP_PW,
+      lastOk: st.lastOk || null, lastError: st.lastError || (as.failed ? { at: null, kind: 'auto', message: as.failed } : null), lastRestore: st.lastRestore || null, lastExport: st.lastExport || null,
+      pending: mk ? { file: mk.file, requestedAt: mk.requestedAt, version: mk.version } : null, items: backupDir ? Backup.listBackups(backupDir) : [] };
+  };
+  const noBackupDir = () => (backupDir && !memDb ? null : { error: 'Backup indisponível: banco em memória ou pasta não definida.', status: 409 });
 
   const hosts = () => new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
   function guard(req) {
@@ -130,6 +149,7 @@ function createApp({ dbPath, inboxDir, port, env = {}, testAllowed = false, sync
   }
 
   async function api(req, res, url) {
+    res.setHeader('Cache-Control', 'no-store'); // toda resposta /api (inclusive erros e 401) é financeira ou de sessão: nunca em cache
     const ip = req.socket.remoteAddress; const p = url.pathname, M = req.method, sp = url.searchParams;
     if (M !== 'GET' && !/application\/json|octet-stream|text\/plain/.test(req.headers['content-type'] || '')) return json(res, 415, { error: 'tipo inválido' });
     if (p === '/api/login' && M === 'POST') {
@@ -138,7 +158,7 @@ function createApp({ dbPath, inboxDir, port, env = {}, testAllowed = false, sync
       const u = q1('SELECT * FROM users WHERE username=?', String(b.username || ''));
       if (!u || !auth.checkPw(u, b.password || '')) { auth.fail(ip); return json(res, 401, { error: 'Usuário ou senha incorretos' }); }
       auth.clearFail(ip);
-      return json(res, 200, { ok: true, username: u.username }, { 'Set-Cookie': `sid=${auth.newSession(u.id)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${30 * 86400}` });
+      return json(res, 200, { ok: true, username: u.username }, { 'Set-Cookie': `sid=${auth.newSession(u.id)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${auth.maxAgeSec}` });
     }
     const user = auth.sessionUser(req);
     if (p === '/api/me') return user ? json(res, 200, { id: user.id, username: user.username }) : json(res, 401, { error: 'não autenticado' });
@@ -156,6 +176,27 @@ function createApp({ dbPath, inboxDir, port, env = {}, testAllowed = false, sync
       auth.setUser(user.id, name, pw);
       if (changing) auth.endOtherSessions(user.id, user.tok);
       return json(res, 200, { ok: true, username: name });
+    }
+    // Backup, restauração assistida e cópia criptografada (3.5). Só com sessão (acima); erros nunca devolvem senha nem conteúdo.
+    if (p === '/api/backup/status' && M === 'GET') return json(res, 200, backupStatus());
+    if (p === '/api/backup/run' && M === 'POST') {
+      await readJson(req); const r = noBackupDir() || Backup.makeCopy(db, backupDir, { kind: 'manual' });
+      return r.error ? json(res, r.status || 400, { error: r.error }) : json(res, 200, { ok: true, name: r.name, bytes: r.bytes, status: backupStatus() });
+    }
+    if (p === '/api/backup/restore' && M === 'POST') {
+      const b = await readJson(req); const r = noBackupDir() || Backup.requestRestore({ dbPath, dir: backupDir, name: b.file, confirm: b.confirm });
+      return r.error ? json(res, r.status || 400, { error: r.error, code: r.code }) : json(res, 200, { ...r, status: backupStatus() });
+    }
+    if (p === '/api/backup/restore/cancel' && M === 'POST') { await readJson(req); return json(res, 200, { ...(noBackupDir() ? { ok: true, cancelled: false } : Backup.cancelRestore(dbPath)), status: backupStatus() }); }
+    if (p === '/api/backup/export' && M === 'POST') {
+      const b = await readJson(req); const r = noBackupDir() || await Backup.exportEncrypted(db, { dir: backupDir, password: b.password, dest: b.dest, publicDir });
+      return r.error ? json(res, r.status || 400, { error: r.error }) : json(res, 200, { ok: true, name: r.name, file: r.file, bytes: r.bytes, status: backupStatus() });
+    }
+    if (p === '/api/backup/import' && M === 'POST') {
+      const b = await readJson(req); const key = 'bk:' + ip; if (auth.locked(key)) return json(res, 429, { error: 'Muitas tentativas. Aguarde um minuto.' });
+      const r = noBackupDir() || await Backup.importEncrypted({ dir: backupDir, file: b.file, password: b.password });
+      if (r.error && r.code === 'senha') auth.fail(key); else if (r.ok) auth.clearFail(key);
+      return r.error ? json(res, r.status || 400, { error: r.error, code: r.code }) : json(res, 200, { ok: true, name: r.name, status: backupStatus() });
     }
     if (p === '/api/summary' && M === 'GET') {
       const month = sp.get('month'); const card = cardParam(sp.get('card'));
@@ -421,12 +462,12 @@ function createApp({ dbPath, inboxDir, port, env = {}, testAllowed = false, sync
       if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end('405'); }
       return serveStatic(req, res, url);
     } catch (e) {
-      if (e instanceof HttpError) { if (!res.headersSent) json(res, e.status, { error: e.message }); else res.end(); return; }
+      if (e instanceof HttpError) { if (!res.headersSent) json(res, e.status, { error: e.message }, e.status === 413 ? { Connection: 'close' } : {}); else res.end(); return; }
       console.error(e); if (!res.headersSent) json(res, 500, { error: 'erro interno' }); else res.end();
     }
   });
   const close = () => { closed = true; clearInterval(timer); if (autoBackup) autoBackup.stop(); server.close(); try { db.close(); } catch { /* já fechado */ } };
-  return { server, db, imp, close, migration: mig, syncAsync, pdfReady };
+  return { server, db, imp, close, migration: mig, syncAsync, pdfReady, restored, backupDir };
 }
 
 function start() {

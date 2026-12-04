@@ -43,4 +43,20 @@ function mk({ files = {}, copyBase = false, seed = copyBase } = {}) {
 const OFX = (acct, dtasof, trns) => `OFXHEADER:100\n<OFX><DTSERVER>20261202130258</DTSERVER><FI><ORG>Banco do Brasil</ORG></FI><CCACCTFROM><ACCTID>\n${acct}\n</ACCTID></CCACCTFROM>\n<BANKTRANLIST>\n${trns.map(([d, a, m]) => `<STMTTRN><TRNTYPE>PAYMENT</TRNTYPE>\n<DTPOSTED>${d}</DTPOSTED>\n<TRNAMT>${a}</TRNAMT>\n<FITID>1</FITID>\n<MEMO>${m}</MEMO>\n</STMTTRN>\n`).join('')}</BANKTRANLIST>\n<LEDGERBAL>\n<BALAMT>-1.00</BALAMT>\n<DTASOF>${dtasof}</DTASOF>\n</LEDGERBAL></OFX>`;
 const CSV = (rows) => 'date,title,amount\n' + rows.map(([d, t, a]) => `${d},"${String(t).replace(/"/g, '""')}","${a}"`).join('\n') + '\n';
 
-module.exports = { mk, mkTmp, tmpRoot, OFX, CSV, DADOS_BASE, FIXED_TODAY, testEnv, copyBaseFiles };
+// Cliente HTTP mínimo para servidores de teste (127.0.0.1:porta, Host correto, cookie de sessão guardado). call() devolve { status, headers, body (JSON ou texto) }.
+function httpClient(port) {
+  const http = require('node:http'); let cookie = ''; const agent = new http.Agent({ keepAlive: false }); // sem reaproveitar conexão: servidores de teste reiniciam na mesma porta
+  const call = (method, p, body, { headers = {}, raw = null } = {}) => new Promise((ok, no) => {
+    const data = raw !== null ? raw : body === undefined ? null : JSON.stringify(body);
+    const h = { Host: `127.0.0.1:${port}`, ...(data !== null ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}), ...(cookie ? { Cookie: cookie } : {}), ...headers };
+    const r = http.request({ host: '127.0.0.1', port, method, path: p, headers: h, agent }, (res) => {
+      const c = []; res.on('data', (d) => c.push(d));
+      res.on('end', () => { const t = Buffer.concat(c).toString('utf8'); let b = t; try { b = JSON.parse(t); } catch { /* texto */ } const sc = res.headers['set-cookie']; if (sc && sc[0]) cookie = sc[0].split(';')[0]; ok({ status: res.statusCode, headers: res.headers, body: b }); });
+    });
+    r.on('error', no); if (data !== null) r.write(data); r.end();
+  });
+  const login = async (u = 'teste', p = 'teste123') => { const r = await call('POST', '/api/login', { username: u, password: p }); if (r.status !== 200) throw new Error('login falhou: ' + r.status); return r; };
+  return { call, login, get cookie() { return cookie; }, set cookie(v) { cookie = v; } };
+}
+
+module.exports = { mk, mkTmp, tmpRoot, OFX, CSV, DADOS_BASE, FIXED_TODAY, testEnv, copyBaseFiles, httpClient };

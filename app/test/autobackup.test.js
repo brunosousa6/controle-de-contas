@@ -51,6 +51,6 @@ test('A4 falha só avisa: pasta impossível devolve erro sem lançar; o agendado
 test('A4 servidor: com DB_PATH de teste NÃO cria backup; com AUTO_BACKUP=1 cria na pasta pedida (temporária); falha não derruba o app', () => {
   const mkApp = (env) => { const dir = mkTmp('abs'); const app = createApp({ dbPath: path.join(dir, 'x.sqlite'), inboxDir: path.join(dir, 'in'), port: 3110, env: { TEST_USER: 'teste', TEST_PASS: 'teste123', ...env(dir) }, testAllowed: true, today: FIXED_TODAY }); return { dir, app }; };
   const a = mkApp((d) => ({ AUTO_BACKUP_DIR: path.join(d, 'bk') })); assert.equal(fs.existsSync(path.join(a.dir, 'bk')), false, 'desligado em teste'); a.app.close();
-  const b = mkApp((d) => ({ AUTO_BACKUP: '1', AUTO_BACKUP_DIR: path.join(d, 'bk') })); assert.deepEqual(fs.readdirSync(path.join(b.dir, 'bk')), [`contas-auto-${FIXED_TODAY}.sqlite`]); b.app.close();
+  const b = mkApp((d) => ({ AUTO_BACKUP: '1', AUTO_BACKUP_DIR: path.join(d, 'bk') })); assert.deepEqual(fs.readdirSync(path.join(b.dir, 'bk')).filter((f) => f !== 'backup-status.json'), [`contas-auto-${FIXED_TODAY}.sqlite`]); /* 3.5: backup-status.json (estado em disco) fica ao lado das cópias */ b.app.close();
   const c = mkApp((d) => { fs.writeFileSync(path.join(d, 'arq'), 'x'); return { AUTO_BACKUP: '1', AUTO_BACKUP_DIR: path.join(d, 'arq', 'bk') }; }); assert.ok(c.app.db.prepare('SELECT COUNT(*) n FROM tx').get().n >= 0, 'o app subiu mesmo assim'); c.app.close();
 });

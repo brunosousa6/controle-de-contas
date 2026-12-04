@@ -1,0 +1,30 @@
+# CI do Controle de Contas: só conteúdo versionado e sintético. Não há banco, extrato, fatura nem semente pessoal aqui.
+# Sem test/local e sem seed.local.js a suíte pública (fixtures sintéticas) deve passar sozinha.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24 # node:sqlite sem flag; é a única versão validada (ver app/package.json "engines")
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      # poppler-utils: só para o teste que lê um PDF sintético de verdade (pdftotext); sem ele esse teste é pulado com o motivo
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
+      - run: npm ci
+      - run: npm run privacy-check
+      - run: npm test
