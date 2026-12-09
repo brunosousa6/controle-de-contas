@@ -297,18 +297,28 @@ function createImporter(db, inboxDir) {
   function pdfNeedsRead(f, st, reader) {
     const prev = q1('SELECT mtime,size,status,info FROM file_notes WHERE file=?', f);
     let prevReader = null; try { prevReader = prev && prev.info ? JSON.parse(prev.info).reader : null; } catch { prevReader = null; }
-    return !(prev && prev.mtime === (st.mtimeMs | 0) && prev.size === st.size && prev.status !== 'sem-leitor' && !(prev.status === 'recusado' && prevReader !== reader)); // recusa anterior é relida se o leitor de PDF mudou
+    return !(prev && prev.mtime === (st.mtimeMs | 0) && prev.size === st.size && prev.status !== 'sem-leitor' && !(prev.status === 'recusado' && prevReader !== reader) && !pdfParserStale(f)); // recusa anterior é relida se o leitor de PDF mudou; versão do parser diferente/ausente também relê
+  }
+  // Versão do parser gravada em file_notes.info (T12): ausente ou diferente da atual = relê o PDF mesmo sem o arquivo mudar (reprocesso idempotente: uids estáveis, cat_manual/ignorados/pagamentos preservados).
+  function pdfParserStale(f) {
+    const prev = q1('SELECT info FROM file_notes WHERE file=?', f); let v = null; try { v = prev && prev.info ? JSON.parse(prev.info).parser : null; } catch { v = null; }
+    return v !== MP.PARSER_VERSION;
   }
   // Grava o resultado da leitura (texto já lido, de forma síncrona ou assíncrona). Nunca lança exceção.
   function importPdfText(f, st, t, reader) {
     const note = (status, reason, info0) => run(`INSERT INTO file_notes(file,mtime,size,status,reason,info,at) VALUES(?,?,?,?,?,?,datetime('now','localtime'))
-      ON CONFLICT(file) DO UPDATE SET mtime=excluded.mtime,size=excluded.size,status=excluded.status,reason=excluded.reason,info=excluded.info,at=excluded.at`, f, st.mtimeMs | 0, st.size, status, reason, JSON.stringify({ ...(info0 || {}), reader }));
+      ON CONFLICT(file) DO UPDATE SET mtime=excluded.mtime,size=excluded.size,status=excluded.status,reason=excluded.reason,info=excluded.info,at=excluded.at`, f, st.mtimeMs | 0, st.size, status, reason, JSON.stringify({ ...(info0 || {}), reader, parser: MP.PARSER_VERSION }));
     try {
       if (t.error) { note(t.error === 'sem-leitor' ? 'sem-leitor' : 'recusado', t.message); return { file: f, status: t.error === 'sem-leitor' ? 'sem-leitor' : 'recusado', reason: t.message }; }
       const r = MP.parseMercadoPago(t.text, f);
       if (r.status !== 'ok') { note(r.status, r.reason); return { file: f, status: r.status, reason: r.reason }; }
       const res = importText(f, null, st, r.parsed);
       note('importado', 'Fatura lida e conferida: a soma fecha com o total do PDF.', { ...r.check, ...r.suggest, due: r.parsed.dtasof, card_id: res.card_id });
+      // pagamentos da fatura: com prova do emissor (anterior zerada etc.) já entram 'aplicados' nesta fatura; sem prova, o sync deixa 'sugerido' para a anterior. Nunca derruba a importação já gravada.
+      try {
+        const alloc = new Map(MP.paymentAllocations(r.check, r.parsed.rows).map((a) => [a.uid, { month: res.month, evidence: a.evidence }]));
+        require('./invoicepay').syncCardPayments(db, { alloc });
+      } catch (e) { res.pay_error = String(e.message).slice(0, 120); }
       return res;
     } catch (e) { note('recusado', `Erro ao importar o PDF: ${String(e.message).slice(0, 120)}`); return { file: f, status: 'recusado', reason: 'Erro ao importar o PDF.' }; }
   }
@@ -329,13 +339,14 @@ function createImporter(db, inboxDir) {
       const p = path.join(inboxDir, f); let st; try { st = fs.statSync(p); } catch { continue; }
       if (!st.isFile()) continue;
       const prev = q1('SELECT mtime,size FROM imports WHERE file=?', f);
-      if (prev && prev.mtime === (st.mtimeMs | 0) && prev.size === st.size) continue;
+      if (prev && prev.mtime === (st.mtimeMs | 0) && prev.size === st.size && !pdfParserStale(f)) continue;
       if (!pdfNeedsRead(f, st, reader)) continue;
       const t = await MP.readPdfText(p); // assíncrono; o arquivo pode ter mudado durante a leitura: confere de novo antes de gravar
       let st2; try { st2 = fs.statSync(p); } catch { continue; }
       if ((st2.mtimeMs | 0) !== (st.mtimeMs | 0) || st2.size !== st.size) continue; // pega na próxima sincronização
       out.push(importPdfText(f, st, t, reader));
     }
+    if (out.length) require('./invoicepay').syncCardPayments(db);
     return out;
   }
 
@@ -362,7 +373,7 @@ function createImporter(db, inboxDir) {
       const needsOrigin = () => !!prev && prev.card_id == null && prev.origin_id == null && /^Extrato/.test(prev.source || '') && /\.ofx$/i.test(f);
       // extrato de conta corrente gravado como cartão por versão antiga: refaz mesmo sem mudança no arquivo
       const wrongBank = () => prev.card_id != null && /\.ofx$/i.test(f) && (() => { const s = fs.readFileSync(p, 'latin1'); return /<BANKACCTFROM>/i.test(s) && !/<CCACCTFROM>/i.test(s); })();
-      if (same(prev) && !needsOrigin() && !wrongBank()) continue;
+      if (same(prev) && !needsOrigin() && !wrongBank() && !(/\.pdf$/i.test(f) && pdfParserStale(f))) continue;
       if (/\.pdf$/i.test(f)) { if (pdf === 'sync') { const r = importPdf(f, p, st); if (r) out.push(r); } continue; } // pdf:'skip' = o servidor lê os PDFs depois, de forma assíncrona (syncPdfs)
       try {
         const buf = fs.readFileSync(p);
@@ -370,6 +381,7 @@ function createImporter(db, inboxDir) {
       } catch (e) { out.push({ file: f, error: e.message }); }
     }
     rebuildOnMonthChange();
+    require('./invoicepay').syncCardPayments(db); // pagamentos vistos na fatura do cartão: 2ª referência do pagamento do banco ou sugestão (nunca conta sozinho)
     return out;
   }
 

@@ -66,6 +66,18 @@ function record(db, o) {
     return { ok: true, created: false, reactivated: true, payment: out(db, getPayment(db, ex.id)) };
   }
   if (ex) return { ok: true, created: false, payment: out(db, ex) };
+  // Linha do EXTRATO cuja mesma operação já veio da fatura do cartão (PDF/OFX/CSV, aplicada ou sugerida, ainda sem referência de extrato) e é ÚNICA: junta as referências
+  // num pagamento só (nunca dois). O destino decidido agora (cartão/mês) prevalece e o registro fica aplicado.
+  if (o.sourceType === 'extrato' && cardId && status === 'aplicado') {
+    const tw = db.prepare(`SELECT p.* FROM invoice_payments p WHERE p.status IN ('aplicado','sugerido') AND p.card_id=? AND p.amount_cents=?
+      AND EXISTS (SELECT 1 FROM invoice_payment_refs r WHERE r.payment_id=p.id AND r.source_type IN ('fatura_pdf','fatura_ofx','fatura_csv'))
+      AND NOT EXISTS (SELECT 1 FROM invoice_payment_refs r WHERE r.payment_id=p.id AND r.source_type='extrato')`).all(cardId, amountCents).filter((p) => dayDiff(p.date, o.date) <= 5);
+    if (tw.length === 1) {
+      db.prepare("UPDATE invoice_payments SET card_id=?, invoice_month=?, status='aplicado', account_id=COALESCE(account_id, ?) WHERE id=?").run(cardId, month, o.accountId ?? null, tw[0].id);
+      addRef(db, tw[0].id, o.sourceType, o.sourceRef);
+      return { ok: true, created: false, merged: true, payment: out(db, getPayment(db, tw[0].id)) };
+    }
+  }
   const id = Number(db.prepare(`INSERT INTO invoice_payments(card_id,invoice_month,amount_cents,date,status,origin,account_id,note,evidence,created_at) VALUES(?,?,?,?,?,?,?,?,?,${now})`)
     .run(cardId, month, amountCents, o.date, status, o.sourceType, o.accountId ?? null, String(o.note || '').slice(0, 200), JSON.stringify(o.evidence || [])).lastInsertRowid);
   db.prepare(`INSERT INTO invoice_payment_refs(payment_id,source_type,source_ref,at) VALUES(?,?,?,${now})`).run(id, o.sourceType, String(o.sourceRef));

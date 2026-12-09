@@ -56,7 +56,8 @@ test('fixture OFX de conta: origem inequívoca vincula só na 1ª importação; 
 test('fixture CSV estilo Nubank: compras, parcela, estorno/pagamento negativos, duplicata e linhas inválidas ignoradas', () => {
   const p = L.parseNubankCSV(rd('nubank-exemplo-2026-12-10.csv'), 'nubank-exemplo-2026-12-10.csv');
   assert.equal(p.rows.length, 7, 'data impossível, título vazio e valor ilegível ficam de fora'); assert.equal(p.dtasof, '2026-12-10'); assert.equal(p.source, 'Nubank');
-  assert.deepEqual(p.rows.map((r) => r.kind), ['despesa', 'despesa', 'despesa', 'despesa', 'pagamento', 'pagamento', 'despesa']);
+  // pacote de faturas (T06b): o estorno negativo do CSV é 'estorno' (abate o consumo); antes esta asserção fixava o defeito de tratá-lo como 'pagamento'
+  assert.deepEqual(p.rows.map((r) => r.kind), ['despesa', 'despesa', 'despesa', 'despesa', 'estorno', 'pagamento', 'despesa']);
   assert.equal(p.rows[1].inst_n, 2); assert.equal(p.rows[1].inst_total, 3); assert.equal(p.rows[2].amount, 19.9);
   assert.equal(new Set(p.rows.map((r) => r.uid)).size, 7, 'as duas assinaturas iguais têm uids distintos');
   const t = mk({ files: { 'nubank-exemplo-2026-12-10.csv': rd('nubank-exemplo-2026-12-10.csv') } }); assert.equal(t.sync()[0].added, 7);
@@ -66,7 +67,7 @@ test('fixture CSV estilo Nubank: compras, parcela, estorno/pagamento negativos, 
 test('fixture Mercado Pago: fatura válida fecha em centavos (anterior + consumos − pagamentos/créditos = total)', () => {
   const r = M.parseMercadoPago(rd('mercadopago-fatura-valida.txt'), 'fatura.pdf'); assert.equal(r.status, 'ok', r.reason);
   assert.deepEqual({ ...r.check }, { consumos: 250, creditos: 20, encargos: 0, total: 230, anterior: 100, pagamentos: 100 });
-  assert.equal(r.parsed.rows.length, 3); assert.equal(r.parsed.dtasof, '2027-01-10'); assert.equal(r.suggest.limit, 2000); assert.equal(r.suggest.last4, '1234');
+  assert.equal(r.parsed.rows.length, 4); assert.equal(r.parsed.rows.filter((x) => x.kind === 'pagamento').length, 1); assert.equal(r.parsed.dtasof, '2027-01-10'); assert.equal(r.suggest.limit, 2000); assert.equal(r.suggest.last4, '1234');
   const parcela = r.parsed.rows.find((x) => x.inst_total === 3); assert.equal(parcela.inst_n, 2); assert.equal(parcela.amount, 100);
   assert.equal(r.parsed.rows.find((x) => x.kind === 'estorno').amount, 20);
 });
@@ -94,7 +95,7 @@ const hasReader = (() => { const r = spawnSync(M.pdftotextBin(), ['-v'], { encod
 test('fixture Mercado Pago em PDF real (pdftotext): lê, valida e não deixa temporários', { skip: hasReader ? false : 'pdftotext (poppler-utils) não encontrado: instale-o ou defina PDFTOTEXT' }, () => {
   const dir = mkTmp('mppdf'); const f = path.join(dir, 'fatura-exemplo.pdf'); fs.writeFileSync(f, pdfFromLines(rd('mercadopago-fatura-valida.txt').split('\n')));
   const t = M.readPdfTextSync(f); assert.equal(t.error, undefined, t.message); const r = M.parseMercadoPago(t.text, 'fatura-exemplo.pdf');
-  assert.equal(r.status, 'ok', r.reason); assert.equal(r.check.total, 230); assert.equal(r.parsed.rows.length, 3);
+  assert.equal(r.status, 'ok', r.reason); assert.equal(r.check.total, 230); assert.equal(r.parsed.rows.length, 4);
   fs.writeFileSync(f, pdfFromLines(rd('mercadopago-fatura-total-divergente.txt').split('\n')));
   const bad = M.parseMercadoPago(M.readPdfTextSync(f).text, 'fatura-exemplo.pdf'); assert.equal(bad.status, 'recusado'); assert.match(bad.reason, /não fecha/);
   assert.deepEqual(fs.readdirSync(dir), ['fatura-exemplo.pdf']);

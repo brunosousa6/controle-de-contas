@@ -164,3 +164,13 @@ test('T07/T04: pagamento só na fatura do cartão (OFX positivo ou CSV negativo)
   const csv = L.parseNubankCSV(CSV([['2026-12-02', 'Pagamento recebido', '-1000.00']]), 'Nubank_2027-01-10.csv');
   assert.equal(csv.rows[0].kind, 'pagamento', 'CSV negativo também é pagamento');
 });
+
+test('T04/T19: pagamento já aplicado pela FATURA (PDF) e depois o extrato do banco com a mesma transferência: continua um pagamento só (2 referências)', () => {
+  const { t, s } = setup(null);
+  IP.record(t.db, { cardId: s.card, month: '2026-12', amount: 300, date: '2026-12-02', sourceType: 'fatura_pdf', sourceRef: 'pdf#1', status: 'aplicado', evidence: ['fatura anterior zerada no PDF'] });
+  t.write('ext.ofx', bank({ bal: '5000.00', dtasof: '20261203', rows: [pix('20261202', 300)] })); t.sync();
+  for (const it of items(t, 'parcial')) Recon.confirm(t.db, it.id, TODAY);
+  assert.equal(one(t.db, "SELECT COUNT(*) n FROM invoice_payments WHERE status='aplicado'").n, 1);
+  assert.deepEqual(all(t.db, 'SELECT source_type FROM invoice_payment_refs ORDER BY source_type').map((r) => r.source_type), ['extrato', 'fatura_pdf']);
+  assert.equal(card(t, s).payment.residual, 700);
+});

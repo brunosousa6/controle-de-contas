@@ -120,6 +120,9 @@ function purchaseDate(dd, mm, due, n) {
   const y = `${dueY}-${pad(mm)}-${pad(dd)}`; return L.validDate(y) && y <= due ? y : `${dueY - 1}-${pad(mm)}-${pad(dd)}`;
 }
 
+// Versão do parser: sobe quando a leitura do PDF muda (ex.: passou a gerar linhas de pagamento). O importador relê PDFs gravados com versão diferente/ausente, sem o arquivo mudar.
+const PARSER_VERSION = '2';
+
 // Devolve { status:'ignorado'|'recusado', reason } ou { status:'ok', parsed, check, suggest }.
 function parseMercadoPago(text, file = '') {
   const t = String(text || '').replace(/\r/g, '');
@@ -149,7 +152,10 @@ function parseMercadoPago(text, file = '') {
   if (mvDesc.length !== mvAmt.length) return { status: 'recusado', reason: 'Movimentações da fatura (pagamentos/créditos) não puderam ser pareadas com seus valores: fatura não importada.' };
   for (let i = 0; i < mvDesc.length; i++) {
     const m = mvDesc[i]; const desc = m[3].replace(/\s+/g, ' ').trim(); const c = mvAmt[i];
-    if (/^(Pagamento|D[eé]bito autom[aá]tico)/i.test(desc)) { payments += c; continue; }
+    if (/^(Pagamento|D[eé]bito autom[aá]tico)/i.test(desc)) { // pagamento da fatura anterior/antecipado: vira linha kind 'pagamento' (não entra em consumos nem em nenhum total de fatura); a soma da conferência segue igual
+      payments += c; if (!(c > 0)) continue; const date = purchaseDate(+m[1], +m[2], due, null); const k0 = L.sha(['mp-pdf', due, date, 'Pagamento da fatura', c].join('|')); const occ = seen[k0] = (seen[k0] || 0) + 1;
+      rows.push({ date, desc: 'Pagamento da fatura', raw: desc, merchant: 'Pagamento da fatura', base: 'Pagamento da fatura', amount: money2(c), kind: 'pagamento', inst_n: null, inst_total: null, uid: `${k0}#${occ}` }); continue;
+    }
     if (!/^Cr[eé]dito concedido/i.test(desc) || !(c > 0)) return { status: 'recusado', reason: `Movimentação não reconhecida na fatura ("${desc.slice(0, 40)}"): não importada.` };
     credits += c; const date = purchaseDate(+m[1], +m[2], due, null); const k0 = L.sha(['mp-pdf', due, date, 'Crédito concedido', c].join('|')); const occ = seen[k0] = (seen[k0] || 0) + 1;
     rows.push({ date, desc: 'Crédito concedido (estorno)', raw: desc, merchant: 'Crédito concedido', base: 'Crédito concedido', amount: money2(c), kind: 'estorno', inst_n: null, inst_total: null, uid: `${k0}#${occ}` });
@@ -195,4 +201,14 @@ function parseMercadoPago(text, file = '') {
   };
 }
 
-module.exports = { SYNC_TIMEOUT_MS, READER_PROBE_MS, warmReader, readerId, pdftotextBin, chooseReader, detectReader, isPopplerText, readPdfText, readPdfTextSync, parseMercadoPago, purchaseDate, MAX_PDF_BYTES };
+// Alocação provada pelo emissor (G2/T11/T19), a partir do resumo conferido: fatura anterior zerada = todo pagamento é adiantamento DESTA fatura; pagamentos > anterior e exatamente UMA linha
+// com a diferença = só ela é adiantamento desta fatura. O resto não tem prova (o sync propõe a fatura anterior como 'sugerido'). Devolve [{ uid, evidence }].
+function paymentAllocations(check, rows) {
+  const pays = (rows || []).filter((r) => r.kind === 'pagamento'); if (!pays.length || !check) return [];
+  const cents2 = (v) => Math.round(Number(v) * 100); const prev = cents2(check.anterior), paid = cents2(check.pagamentos);
+  if (prev === 0) return pays.map((r) => ({ uid: r.uid, evidence: ['fatura anterior zerada no PDF'] }));
+  const extra = paid - prev; const hit = extra > 0 ? pays.filter((r) => cents2(r.amount) === extra) : [];
+  return hit.length === 1 ? [{ uid: hit[0].uid, evidence: ['pagamentos maiores que a fatura anterior no PDF'] }] : [];
+}
+
+module.exports = { SYNC_TIMEOUT_MS, READER_PROBE_MS, warmReader, readerId, pdftotextBin, chooseReader, detectReader, isPopplerText, readPdfText, readPdfTextSync, parseMercadoPago, purchaseDate, MAX_PDF_BYTES, PARSER_VERSION, paymentAllocations };
