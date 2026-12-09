@@ -69,7 +69,7 @@ function record(db, o) {
   // Linha do EXTRATO cuja mesma operação já veio da fatura do cartão (PDF/OFX/CSV, aplicada ou sugerida, ainda sem referência de extrato) e é ÚNICA: junta as referências
   // num pagamento só (nunca dois). O destino decidido agora (cartão/mês) prevalece e o registro fica aplicado.
   if (o.sourceType === 'extrato' && cardId && status === 'aplicado') {
-    const tw = db.prepare(`SELECT p.* FROM invoice_payments p WHERE p.status IN ('aplicado','sugerido') AND p.card_id=? AND p.amount_cents=?
+    const tw = db.prepare(`SELECT p.* FROM invoice_payments p WHERE p.status IN ('aplicado','sugerido','nao_alocado') AND p.card_id=? AND p.amount_cents=?
       AND EXISTS (SELECT 1 FROM invoice_payment_refs r WHERE r.payment_id=p.id AND r.source_type IN ('fatura_pdf','fatura_ofx','fatura_csv'))
       AND NOT EXISTS (SELECT 1 FROM invoice_payment_refs r WHERE r.payment_id=p.id AND r.source_type='extrato')`).all(cardId, amountCents).filter((p) => dayDiff(p.date, o.date) <= 5);
     if (tw.length === 1) {
@@ -146,8 +146,10 @@ function twinOf(db, cardId, cents, date) {
     AND NOT EXISTS (SELECT 1 FROM invoice_payment_refs r WHERE r.payment_id=p.id AND r.source_type IN ('fatura_pdf','fatura_ofx','fatura_csv'))`).all(cardId, cents).filter((p) => dayDiff(p.date, date) <= 5);
   return c;
 }
-function syncCardPayments(db, { alloc = new Map() } = {}) {
+function syncCardPayments(db, opts = {}) {
+  const alloc = opts.alloc || new Map();
   const res = { linked: 0, suggested: 0, applied: 0, ambiguous: 0, merged: 0 };
+  const today = (opts && opts.today) || require('./loans').todayISO(); const cutoff = new Date(Date.parse(today + 'T00:00:00Z') - 45 * 864e5).toISOString().slice(0, 10);
   for (const t of db.prepare("SELECT uid,card_id,date,month,amount,file FROM tx WHERE kind='pagamento' AND ignored=0 AND card_id IS NOT NULL ORDER BY date, uid").all()) {
     const type = typeOfFile(t.file); if (byRef(db, type, t.uid)) continue;
     const cents = M.toCents(t.amount); if (!(cents > 0)) continue;
@@ -155,8 +157,10 @@ function syncCardPayments(db, { alloc = new Map() } = {}) {
     if (tw.length === 1) { addRef(db, tw[0].id, type, t.uid); res.linked++; continue; }
     const a = alloc.get(t.uid);
     const prev = L.isYM(t.month) ? L.addMonthsYM(t.month, -1) : null;
-    const r = record(db, { cardId: t.card_id, month: a ? a.month : prev, amountCents: cents, date: t.date, sourceType: type, sourceRef: t.uid, status: a ? 'aplicado' : 'sugerido',
-      note: a ? 'pagamento informado na fatura do cartão' : (tw.length > 1 ? 'mais de um pagamento do extrato compatível: confira' : 'pagamento informado na fatura do cartão: confirme a fatura'),
+    // histórico (pagamento com mais de 45 dias) ou fatura proposta já marcada paga: guarda como 'nao_alocado' (registro de origem, sem pedir ação ao usuário)
+    const hist = !a && (t.date < cutoff || (prev && db.prepare('SELECT 1 x FROM cash_marks WHERE key=? AND paid_date IS NOT NULL').get(`fatura:${t.card_id}:${prev}`)));
+    const r = record(db, { cardId: t.card_id, month: a ? a.month : prev, amountCents: cents, date: t.date, sourceType: type, sourceRef: t.uid, status: a ? 'aplicado' : hist ? 'nao_alocado' : 'sugerido',
+      note: a ? 'pagamento informado na fatura do cartão' : hist ? 'histórico da fatura do cartão (sem ação necessária)' : (tw.length > 1 ? 'mais de um pagamento do extrato compatível: confira' : 'pagamento informado na fatura do cartão: confirme a fatura'),
       evidence: a ? a.evidence : ['pagamento informado na fatura do cartão', 'fatura proposta: a anterior ao mês do arquivo'] });
     if (r.ok) { if (a) res.applied++; else if (tw.length > 1) res.ambiguous++; else res.suggested++; }
   }

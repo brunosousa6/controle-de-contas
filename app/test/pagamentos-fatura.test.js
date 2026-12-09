@@ -174,3 +174,11 @@ test('T04/T19: pagamento já aplicado pela FATURA (PDF) e depois o extrato do ba
   assert.deepEqual(all(t.db, 'SELECT source_type FROM invoice_payment_refs ORDER BY source_type').map((r) => r.source_type), ['extrato', 'fatura_pdf']);
   assert.equal(card(t, s).payment.residual, 700);
 });
+
+test('pagamento antigo visto só na fatura do cartão (mais de 45 dias) fica como histórico (nao_alocado), sem pedir ação; ainda pode ser alocado', () => {
+  const t = mk(); const { cid } = ouro(t);
+  t.write('OUROCARD_VISA-Set_26.ofx', cartaoOfx([['20260905', 640, 'PAGAMENTO RECEBIDO']], '0.00')); t.sync();
+  const p = one(t.db, 'SELECT * FROM invoice_payments'); assert.equal(p.status, 'nao_alocado'); assert.equal(p.card_id, cid);
+  assert.equal(card(t, { card: cid }, p.invoice_month).payment.items.filter((i) => i.status === 'sugerido').length, 0);
+  assert.equal(IP.allocate(t.db, p.id, { cardId: cid, month: p.invoice_month }).ok, true);
+});
