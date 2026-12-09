@@ -152,13 +152,24 @@ export function areaSVG(points, { color = C.card, drillKind = 'futuremonth', ari
 }
 
 // ---------- linha diária do saldo em conta (passos), zero destacado, zona negativa preenchida, marcador da 1ª data negativa ----------
+// Pico do dia: as ENTRADAS (salário, receitas) somadas ao saldo do dia anterior antes das saídas do mesmo dia. Sem isso, um dia com salário e faturas
+// só mostra a queda líquida e o salário "some" do gráfico. O saldo no fim do dia não muda.
+export function dayPeaks(cash) {
+  const d = cash.daily || []; const inBy = new Map();
+  for (const e of cash.events || []) if (e.included && e.amount > 0) inBy.set(e.effDate, (inBy.get(e.effDate) || 0) + e.amount);
+  return d.map((p, i) => { const inc = i > 0 ? inBy.get(p.date) || 0 : 0; return inc > 0 ? { inc, peak: Math.round((d[i - 1].balance + inc) * 100) / 100 } : null; });
+}
 export function balanceSVG(cash, { sel = null, W = 960, H = 300, spark = false } = {}) {
   const d = cash.daily; const n = d.length; if (n < 2) return '';
-  const ml = spark ? 6 : 78, mr = spark ? 6 : 14, mt = spark ? 10 : 22, mb = spark ? 8 : 30; const bals = d.map((p) => p.balance);
-  const lo = Math.min(0, ...bals), hi = Math.max(0, ...bals); const span = (hi - lo) || 1; const pad = span * .08;
+  const ml = spark ? 6 : 78, mr = spark ? 6 : 14, mt = spark ? 10 : 22, mb = spark ? 8 : 30; const bals = d.map((p) => p.balance); const pk = spark ? d.map(() => null) : dayPeaks(cash); const peaks = pk.filter(Boolean).map((q) => q.peak);
+  const lo = Math.min(0, ...bals), hi = Math.max(0, ...bals, ...peaks); const span = (hi - lo) || 1; const pad = span * .08;
   const sc = spark ? { min: lo - pad, max: hi + pad, ticks: [] } : niceScale(lo - pad, hi + pad, 5);
   const x = (i) => ml + (i / (n - 1)) * (W - ml - mr); const y = (v) => mt + (H - mt - mb) * (1 - (v - sc.min) / (sc.max - sc.min)); const y0 = y(0);
-  let path = `M${f1(x(0))} ${f1(y(bals[0]))}`; for (let i = 1; i < n; i++) { if (bals[i] !== bals[i - 1]) path += `L${f1(x(i))} ${f1(y(bals[i - 1]))}L${f1(x(i))} ${f1(y(bals[i]))}`; }
+  const pw = Math.max(3, Math.min(10, (W - ml - mr) / (n - 1) * .6)); // largura do pico (fração de um dia)
+  let path = `M${f1(x(0))} ${f1(y(bals[0]))}`; for (let i = 1; i < n; i++) {
+    if (pk[i]) path += `L${f1(x(i))} ${f1(y(bals[i - 1]))}L${f1(x(i))} ${f1(y(pk[i].peak))}L${f1(x(i) + pw)} ${f1(y(pk[i].peak))}L${f1(x(i) + pw)} ${f1(y(bals[i]))}`;
+    else if (bals[i] !== bals[i - 1]) path += `L${f1(x(i))} ${f1(y(bals[i - 1]))}L${f1(x(i))} ${f1(y(bals[i]))}`;
+  }
   path += `L${f1(x(n - 1))} ${f1(y(bals[n - 1]))}`;
   const area = `${path}L${f1(x(n - 1))} ${f1(y0)}L${f1(x(0))} ${f1(y0)}Z`;
   const grid = spark ? '' : sc.ticks.map((t) => `<line class="gl" x1="${ml}" x2="${W - mr}" y1="${f1(y(t))}" y2="${f1(y(t))}"/><text x="${ml - 8}" y="${f1(y(t)) + 4}" text-anchor="end" class="ax">${axisFmt(t)}</text>`).join('');
@@ -180,6 +191,7 @@ export function balanceSVG(cash, { sel = null, W = 960, H = 300, spark = false }
     marks += `<circle cx="${f1(x(0))}" cy="${f1(y(bals[0]))}" r="5" fill="${C.rec}" stroke="var(--surface)" stroke-width="2"/>`;
     if (fn >= 0) { const left = x(fn) > W * .62; marks += `<circle cx="${f1(x(fn))}" cy="${f1(y(bals[fn]))}" r="6" fill="${C.neg}" stroke="var(--surface)" stroke-width="2"/><text x="${f1(x(fn) + (left ? -10 : 10))}" y="${f1(y(bals[fn]) + 18)}" text-anchor="${left ? 'end' : 'start'}" style="font-weight:650;fill:var(--text)">1ª data negativa ${fshort(cash.firstNegative.date)}: ${money(cash.firstNegative.balance)}</text>`; }
     if (mn >= 0 && mn !== fn) { marks += `<circle cx="${f1(x(mn))}" cy="${f1(y(bals[mn]))}" r="6" fill="var(--surface)" stroke="${C.neg}" stroke-width="2.5"/><text x="${f1(x(mn) + 10)}" y="${f1(y(bals[mn]) + 38)}" style="font-weight:650;fill:var(--text)">Menor saldo ${fshort(cash.min.date)}: ${money(cash.min.balance)}${cash.min.known ? '' : ' (mínimo conhecido)'}</text>`; }
+    pk.forEach((q, i) => { if (q) marks += `<circle class="inmark" cx="${f1(x(i) + pw / 2)}" cy="${f1(y(q.peak))}" r="4" fill="var(--s-pos)" stroke="var(--surface)" stroke-width="1.5"><title>Entradas em ${fshort(d[i].date)}: ${money(q.inc)}</title></circle>`; });
     marks += `<text x="${W - mr}" y="${f1(y0) - 6}" text-anchor="end" style="font-weight:650;fill:var(--text-2)">R$ 0</text>`;
   } else if (fn >= 0) marks += `<circle cx="${f1(x(fn))}" cy="${f1(y(bals[fn]))}" r="5" fill="#fff" stroke="var(--s-neg)" stroke-width="2.5"/>`;
   const cross = spark ? '' : `<line id="balCross" class="gl" x1="0" x2="0" y1="${mt}" y2="${H - mb}" style="stroke:var(--text);opacity:0"/><circle id="balDot" r="5" fill="var(--text)" stroke="var(--surface)" stroke-width="2" style="opacity:0"/><rect id="balHit" class="hit" x="${ml}" y="${mt}" width="${W - ml - mr}" height="${H - mt - mb}" tabindex="0" role="application" aria-label="Linha do saldo projetado por dia. Use as setas para mudar o dia e Enter para abrir o detalhe."/>`;
@@ -204,10 +216,10 @@ export function wireBalance(svg, cash, onOpen) {
     const sc = svg._sc; if (sc) { dot.setAttribute('cx', xx); dot.setAttribute('cy', sc(p.balance)); dot.style.opacity = 1; }
     const rows = (evBy.get(p.date) || []).map((e) => [e.label, e.amount]);
     const r = svg.getBoundingClientRect(); const px = r.left + (xx / vb.width) * r.width;
-    showTip(ev ? ev.clientX : px, ev ? ev.clientY : r.top + 30, { t: fdate(p.date), rows: [['Saldo no fim do dia', p.balance], ...rows], note: 'Clique para ver a conta do dia' });
+    showTip(ev ? ev.clientX : px, ev ? ev.clientY : r.top + 30, { t: fdate(p.date), rows: [...(pk[cur] ? [['Saldo após as entradas do dia', pk[cur].peak]] : []), ['Saldo no fim do dia', p.balance], ...rows], note: 'Clique para ver a conta do dia' });
   };
   // escala y: reconstruída a partir dos dados (mesma fórmula do desenho)
-  const bals = d.map((q) => q.balance); const lo = Math.min(0, ...bals), hi = Math.max(0, ...bals); const span = (hi - lo) || 1; const pad = span * .08; const sc0 = niceScale(lo - pad, hi + pad, 5);
+  const bals = d.map((q) => q.balance); const pk = dayPeaks(cash); const lo = Math.min(0, ...bals), hi = Math.max(0, ...bals, ...pk.filter(Boolean).map((q) => q.peak)); const span = (hi - lo) || 1; const pad = span * .08; const sc0 = niceScale(lo - pad, hi + pad, 5);
   const H = vb.height, mt = 22, mb = 30; svg._sc = (v) => mt + (H - mt - mb) * (1 - (v - sc0.min) / (sc0.max - sc0.min));
   const idxAt = (clientX) => { const r = svg.getBoundingClientRect(); const xx = ((clientX - r.left) / r.width) * vb.width; return Math.round(((xx - ml) / (W - ml - mr)) * (n - 1)); };
   hit.addEventListener('pointermove', (e) => set(idxAt(e.clientX), e));

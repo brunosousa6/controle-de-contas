@@ -167,6 +167,8 @@ nav a .count{margin-left:auto;font-size:11px;font-weight:700;background:#ef4444;
 .clickable:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
 button.plain{font:inherit;color:inherit;text-align:left;cursor:pointer;display:block;width:100%}
 button.plain:not(.card){background:none;border:0;padding:0}
+/* cartão que é botão: conteúdo no TOPO (o botão nativo centraliza na vertical e cartões com menos linhas ficavam desalinhados na mesma fileira) */
+button.card.plain{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch}
 
 /* ---- KPIs ---- */
 .kpi{position:relative;overflow:hidden;padding:18px 20px}
