@@ -146,6 +146,20 @@ function twinOf(db, cardId, cents, date) {
     AND NOT EXISTS (SELECT 1 FROM invoice_payment_refs r WHERE r.payment_id=p.id AND r.source_type IN ('fatura_pdf','fatura_ofx','fatura_csv'))`).all(cardId, cents).filter((p) => dayDiff(p.date, date) <= 5);
   return c;
 }
+// Fatura do MESMO cartão (mês do arquivo ou o anterior) cujo restante bate com o pagamento (tolerância R$ 1,00 ou 0,3%; ex.: Nubank arredonda 0,02). Só vale se for ÚNICA
+// e a fatura não estiver marcada paga. Restante = compras − estornos (não ignorados) − pagamentos aplicados.
+function invoiceByAmount(db, cardId, month, cents) {
+  if (!L.isYM(month)) return null;
+  const tol = Math.max(100, Math.round(cents * 0.003)); const hits = [];
+  for (const m of [month, L.addMonthsYM(month, -1)]) {
+    if (db.prepare('SELECT 1 x FROM cash_marks WHERE key=? AND paid_date IS NOT NULL').get(`fatura:${cardId}:${m}`)) continue;
+    const gross = db.prepare("SELECT kind,amount FROM tx WHERE card_id=? AND month=? AND kind IN ('despesa','estorno') AND ignored=0").all(cardId, m).reduce((a, r) => a + (r.kind === 'estorno' ? -M.toCents(r.amount) : M.toCents(r.amount)), 0);
+    const paid = db.prepare("SELECT COALESCE(SUM(amount_cents),0) s FROM invoice_payments WHERE status='aplicado' AND card_id=? AND invoice_month=?").get(cardId, m).s;
+    const rest = gross - paid; if (rest > 0 && Math.abs(rest - cents) <= tol) hits.push(m);
+  }
+  return hits.length === 1 ? hits[0] : null;
+}
+const AMT_EVIDENCE = (m) => ['pagamento informado na fatura do cartão', `valor igual ao restante da fatura ${m.slice(5)}/${m.slice(0, 4)} (única compatível)`];
 function syncCardPayments(db, opts = {}) {
   const alloc = opts.alloc || new Map();
   const res = { linked: 0, suggested: 0, applied: 0, ambiguous: 0, merged: 0 };
@@ -153,9 +167,15 @@ function syncCardPayments(db, opts = {}) {
   for (const t of db.prepare("SELECT uid,card_id,date,month,amount,file FROM tx WHERE kind='pagamento' AND ignored=0 AND card_id IS NOT NULL ORDER BY date, uid").all()) {
     const type = typeOfFile(t.file); if (byRef(db, type, t.uid)) continue;
     const cents = M.toCents(t.amount); if (!(cents > 0)) continue;
+    // a linha de origem de um pagamento de cartão já registrado foi trocada (fatura parcial substituída pela fechada): mesma operação, só acrescenta a referência nova
+    const orphan = db.prepare(`SELECT p.id FROM invoice_payments p WHERE p.status<>'revertido' AND p.card_id=? AND p.amount_cents=? AND p.date=?
+      AND EXISTS (SELECT 1 FROM invoice_payment_refs r WHERE r.payment_id=p.id AND r.source_type IN ('fatura_pdf','fatura_ofx','fatura_csv'))
+      AND NOT EXISTS (SELECT 1 FROM invoice_payment_refs r JOIN tx x ON x.uid=r.source_ref AND x.ignored=0 WHERE r.payment_id=p.id AND r.source_type IN ('fatura_pdf','fatura_ofx','fatura_csv'))`).all(t.card_id, cents, t.date);
+    if (orphan.length === 1) { addRef(db, orphan[0].id, type, t.uid); res.linked++; continue; }
     const tw = twinOf(db, t.card_id, cents, t.date);
     if (tw.length === 1) { addRef(db, tw[0].id, type, t.uid); res.linked++; continue; }
-    const a = alloc.get(t.uid);
+    let a = alloc.get(t.uid);
+    if (!a && tw.length === 0) { const m = invoiceByAmount(db, t.card_id, t.month, cents); if (m) a = { month: m, evidence: AMT_EVIDENCE(m) }; }
     const prev = L.isYM(t.month) ? L.addMonthsYM(t.month, -1) : null;
     // histórico (pagamento com mais de 45 dias) ou fatura proposta já marcada paga: guarda como 'nao_alocado' (registro de origem, sem pedir ação ao usuário)
     const hist = !a && (t.date < cutoff || (prev && db.prepare('SELECT 1 x FROM cash_marks WHERE key=? AND paid_date IS NOT NULL').get(`fatura:${t.card_id}:${prev}`)));
@@ -163,6 +183,13 @@ function syncCardPayments(db, opts = {}) {
       note: a ? 'pagamento informado na fatura do cartão' : hist ? 'histórico da fatura do cartão (sem ação necessária)' : (tw.length > 1 ? 'mais de um pagamento do extrato compatível: confira' : 'pagamento informado na fatura do cartão: confirme a fatura'),
       evidence: a ? a.evidence : ['pagamento informado na fatura do cartão', 'fatura proposta: a anterior ao mês do arquivo'] });
     if (r.ok) { if (a) res.applied++; else if (tw.length > 1) res.ambiguous++; else res.suggested++; }
+  }
+  // sugeridos/históricos de cartão (nunca decididos pelo usuário) que agora batem com o restante de uma fatura única: aplica, com a evidência
+  for (const p of db.prepare(`SELECT p.id,p.card_id,p.amount_cents,r.source_ref FROM invoice_payments p JOIN invoice_payment_refs r ON r.payment_id=p.id AND r.source_type IN ('fatura_pdf','fatura_ofx','fatura_csv')
+    WHERE p.status IN ('sugerido','nao_alocado') AND p.card_id IS NOT NULL ORDER BY p.date, p.id`).all()) {
+    const t = db.prepare('SELECT month FROM tx WHERE uid=?').get(p.source_ref); if (!t) continue;
+    const m = invoiceByAmount(db, p.card_id, t.month, p.amount_cents); if (!m) continue;
+    db.prepare("UPDATE invoice_payments SET invoice_month=?, status='aplicado', note='pagamento informado na fatura do cartão', evidence=? WHERE id=?").run(m, JSON.stringify(AMT_EVIDENCE(m)), p.id); res.applied++;
   }
   // sugeridos de cartão que ganharam o gêmeo do banco depois: mescla
   for (const s of db.prepare(`SELECT p.* FROM invoice_payments p WHERE p.status='sugerido' AND p.card_id IS NOT NULL AND EXISTS (SELECT 1 FROM invoice_payment_refs r WHERE r.payment_id=p.id AND r.source_type IN ('fatura_pdf','fatura_ofx','fatura_csv'))`).all()) {

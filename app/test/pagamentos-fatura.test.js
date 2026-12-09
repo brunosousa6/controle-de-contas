@@ -146,21 +146,25 @@ for (const order of ['banco depois cartão', 'cartão depois banco']) {
     const files = order === 'banco depois cartão' ? [['ext.ofx', BANK()], ['OUROCARD_VISA-Jan_27.ofx', CARD()]] : [['OUROCARD_VISA-Jan_27.ofx', CARD()], ['ext.ofx', BANK()]];
     for (const [n, c] of files) { t.write(n, c); t.sync(); }
     let f = final(t, cid);
-    assert.equal(f.live.length, 1); assert.equal(f.live[0].amount_cents, 100000); assert.deepEqual(f.refs, ['extrato', 'fatura_ofx']);
+    assert.equal(f.live.length, 1); assert.equal(f.live[0].amount_cents, 100000);
+    // banco antes: o pagamento do extrato ganha a 2ª referência (cartão). Cartão antes: o valor bate com o restante da fatura e ela já fica quitada; a linha do banco é
+    // reconhecida como já explicada pela fatura paga (não vira 2º pagamento).
+    if (order === 'banco depois cartão') assert.deepEqual(f.refs, ['extrato', 'fatura_ofx']); else assert.ok(f.refs.includes('fatura_ofx'));
     assert.equal(f.c.payment.applied, 1000); assert.equal(f.c.payment.residual, 0); assert.equal(f.c.total, 1000);
     t.write('ext-copia.ofx', BANK()); t.write('OUROCARD_VISA-Jan_27-copia.ofx', CARD()); t.sync();
     f = final(t, cid); assert.equal(f.live.length, 1); assert.equal(f.c.payment.applied, 1000);
   });
 }
 
-test('T07/T04: pagamento só na fatura do cartão (OFX positivo ou CSV negativo) vira SUGESTÃO para a fatura anterior; não conta até confirmar; confirmar aplica', () => {
+test('T07/T04: pagamento só na fatura do cartão: com valor igual ao restante de uma fatura ÚNICA é aplicado nela; sem fatura compatível vira SUGESTÃO que não conta até confirmar', () => {
   const t = mk(); const { cid } = ouro(t);
   t.write('OUROCARD_VISA-Jan_27.ofx', CARD()); t.sync();
-  const p = one(t.db, 'SELECT * FROM invoice_payments');
-  assert.equal(p.status, 'sugerido'); assert.equal(p.card_id, cid); assert.equal(p.amount_cents, 100000);
-  assert.equal(card(t, { card: cid }).payment.applied, 0, 'sugestão não abate');
-  assert.equal(IP.allocate(t.db, p.id, { cardId: cid, month: '2026-12' }).ok, true);
-  assert.equal(card(t, { card: cid }).payment.residual, 0);
+  const ap = one(t.db, 'SELECT * FROM invoice_payments'); assert.equal(ap.status, 'aplicado'); assert.equal(ap.invoice_month, '2026-12'); assert.ok(ap.evidence.includes('restante da fatura 12/2026'));
+  const t2 = mk(); ouro(t2); t2.write('OUROCARD_VISA-Jan_27.ofx', cartaoOfx([['20261202', 400, 'PAGAMENTO RECEBIDO']], '0.00')); t2.sync();
+  const p = one(t2.db, 'SELECT * FROM invoice_payments');
+  assert.equal(p.status, 'sugerido'); assert.equal(p.card_id, cid); assert.equal(p.amount_cents, 40000);
+  assert.equal(card(t2, { card: cid }).payment.applied, 0, 'sugestão não abate');
+  assert.equal(IP.allocate(t2.db, p.id, { cardId: cid, month: '2026-12' }).ok, true); assert.equal(card(t2, { card: cid }).payment.residual, 600);
   const csv = L.parseNubankCSV(CSV([['2026-12-02', 'Pagamento recebido', '-1000.00']]), 'Nubank_2027-01-10.csv');
   assert.equal(csv.rows[0].kind, 'pagamento', 'CSV negativo também é pagamento');
 });

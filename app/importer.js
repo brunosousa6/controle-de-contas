@@ -279,7 +279,7 @@ function createImporter(db, inboxDir) {
       gone(db.prepare(`SELECT id,uid FROM tx WHERE file=? AND ${where}`).all(file)); // linhas que saíram do arquivo
       if (real) placeOpenFiles(card.id); // a aberta que chegou antes da fechada vai para a fatura seguinte (não é apagada)
       if (real) carryMarks(card, month, file, uids, fresh);
-      if (real) gone(db.prepare(`SELECT id,uid FROM tx WHERE card_id=? AND month=? AND due_real=0 AND file<>? AND ${where}`).all(card.id, month, file)); // fatura fechada substitui a PARCIAL do mesmo mês
+      if (real) gone(db.prepare(`SELECT id,uid FROM tx WHERE card_id=? AND month=? AND due_real=0 AND file<>? AND kind<>'pagamento' AND ${where}`).all(card.id, month, file)); // pagamento da parcial fica (prova de pagamento; cópia igual na fechada vira duplicata ignorada) // fatura fechada substitui a PARCIAL do mesmo mês
       replacedPending = reconcilePending(card.id);
       run(`INSERT INTO imports(file,mtime,size,source,rows,added,balance,balance_date,at,card_id,month,due_date,open) VALUES(?,?,?,?,?,?,?,?,datetime('now','localtime'),?,?,?,?)
         ON CONFLICT(file) DO UPDATE SET mtime=excluded.mtime,size=excluded.size,source=excluded.source,rows=excluded.rows,added=excluded.added,balance=excluded.balance,balance_date=excluded.balance_date,at=excluded.at,card_id=excluded.card_id,month=excluded.month,due_date=excluded.due_date,open=excluded.open`,
@@ -346,7 +346,7 @@ function createImporter(db, inboxDir) {
       if ((st2.mtimeMs | 0) !== (st.mtimeMs | 0) || st2.size !== st.size) continue; // pega na próxima sincronização
       out.push(importPdfText(f, st, t, reader));
     }
-    if (out.length) require('./invoicepay').syncCardPayments(db);
+    if (out.length) { require('./dedupe').dedupeCrossFile(db); require('./invoicepay').syncCardPayments(db); }
     return out;
   }
 
@@ -381,6 +381,7 @@ function createImporter(db, inboxDir) {
       } catch (e) { out.push({ file: f, error: e.message }); }
     }
     rebuildOnMonthChange();
+    require('./dedupe').dedupeCrossFile(db); // mesma fatura em CSV e OFX: a cópia do 2º arquivo fica ignorada (reversível)
     require('./invoicepay').syncCardPayments(db); // pagamentos vistos na fatura do cartão: 2ª referência do pagamento do banco ou sugestão (nunca conta sozinho)
     return out;
   }

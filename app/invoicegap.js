@@ -19,7 +19,7 @@ function compute(db) {
   const last = new Map(); for (const i of imps) last.set(`${i.card_id}|${i.month}`, i); // mais de um arquivo no mesmo mês: vale o importado por último
   const names = new Map(db.prepare('SELECT id,name FROM cards').all().map((c) => [c.id, c.name]));
   const sums = new Map();
-  for (const r of db.prepare("SELECT card_id,month,kind,amount FROM tx WHERE kind IN ('despesa','estorno') AND projected=0 AND manual=0 AND card_id IS NOT NULL AND " + L.OK_MONTH_SQL).all()) {
+  for (const r of db.prepare("SELECT card_id,month,kind,amount FROM tx WHERE kind IN ('despesa','estorno') AND projected=0 AND manual=0 AND card_id IS NOT NULL AND NOT (ignored=1 AND note LIKE 'duplicata%') AND " + L.OK_MONTH_SQL).all()) {
     const k = `${r.card_id}|${r.month}`; sums.set(k, (sums.get(k) || 0) + (r.kind === 'estorno' ? -cents(r.amount) : cents(r.amount)));
   }
   const out = [];
@@ -48,7 +48,7 @@ function diagnose(db, { cardId = null, month = null } = {}) {
   const last = new Map(); for (const i of imps) if ((cardId == null || i.card_id === cardId) && (!month || i.month === month)) last.set(`${i.card_id}|${i.month}`, i);
   const out = [];
   for (const [k, i] of last) {
-    const linesC = db.prepare("SELECT kind,amount FROM tx WHERE card_id=? AND month=? AND kind IN ('despesa','estorno') AND projected=0 AND manual=0").all(i.card_id, i.month).reduce((a, r) => a + (r.kind === 'estorno' ? -cents(r.amount) : cents(r.amount)), 0);
+    const linesC = db.prepare("SELECT kind,amount FROM tx WHERE card_id=? AND month=? AND kind IN ('despesa','estorno') AND projected=0 AND manual=0 AND NOT (ignored=1 AND note LIKE 'duplicata%')").all(i.card_id, i.month).reduce((a, r) => a + (r.kind === 'estorno' ? -cents(r.amount) : cents(r.amount)), 0);
     const asOf = isoOf(i.balance_date) || i.due_date || null;
     const pays = db.prepare("SELECT amount_cents,date FROM invoice_payments WHERE status='aplicado' AND card_id=? AND invoice_month=?").all(i.card_id, i.month);
     const beforeC = pays.filter((p) => !asOf || p.date <= asOf).reduce((a, p) => a + p.amount_cents, 0);
