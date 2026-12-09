@@ -7,6 +7,7 @@ const L = require('./lib');
 const Loans = require('./loans');
 const Cash = require('./cashflow');
 const { inTx } = require('./db');
+const IP = require('./invoicepay');
 
 const IGNORE = /juros|\bi\.?o\.?f|aplica|rende f|resgate|tarifa/i; // não são pagamento de compromisso
 const OUT_KINDS = new Set(['fatura', 'parcela', 'conjunta', 'conjunta-extra']);
@@ -159,6 +160,10 @@ function applyKeys(db, keys, row, { today, file = null, byUser = 0 }) {
     db.prepare("INSERT OR REPLACE INTO auto_marks(key,file,row_uid,row_date,row_amount,row_desc,diff,at,undone,by_user) VALUES(?,?,?,?,?,?,?,datetime('now','localtime'),0,?)").run(key, file, row.uid, row.date, row.amount, row.desc, row.diff, byUser);
     ok.push(key);
   }
+  // Uma linha = uma fatura: a linha vira também o pagamento registrado (valor do extrato, que pode passar da fatura: o excesso fica a conferir, nunca receita).
+  // Par de compromissos numa linha só: fica só a marca (não há como dividir o valor com evidência).
+  const f = ok.length === 1 && keys.length === 1 ? IP.faturaKey(ok[0]) : null;
+  if (f) IP.record(db, { ...f, amount: row.amount, date: row.date, sourceType: 'extrato', sourceRef: row.uid, accountId: row.accountId ?? null, reactivate: !!byUser, note: byUser ? 'baixa confirmada pelo usuário' : 'baixa automática pelo extrato', evidence: [row.desc || ''].filter(Boolean) });
   return ok;
 }
 const settingOf = (db, k) => { const r = db.prepare('SELECT value FROM settings WHERE key=?').get(k); return r ? r.value : ''; };
@@ -192,7 +197,7 @@ function applyReconcile(db, parsed, { today = Loans.todayISO(), file = null, acc
   inTx(db, () => {
     for (const it of items) {
       if (it.state === 'confirmado') {
-        const ok = applyKeys(db, it.keys, { uid: it.rowUid, date: it.rowDate, amount: it.rowAmount, desc: it.rowDesc, diff: it.diff }, { today, file });
+        const ok = applyKeys(db, it.keys, { uid: it.rowUid, date: it.rowDate, amount: it.rowAmount, desc: it.rowDesc, diff: it.diff, accountId }, { today, file });
         if (!ok.length) { it.state = 'sugerido'; it.reason = 'não foi possível marcar o compromisso como pago'; it.keys = []; } else { it.keys = ok; done.push({ rowUid: it.rowUid, rowDate: it.rowDate, rowAmount: it.rowAmount, rowDesc: it.rowDesc, keys: ok, diff: it.diff, labels: ok.map((k) => label.get(k) || k) }); }
       }
       saveItem(db, it, { file, accountId });

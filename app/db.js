@@ -99,6 +99,7 @@ function ensureSchema(db) {
     for (const [n, def] of cols) if (!have.has(n)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${n} ${def}`);
   }
   db.exec(INDEXES);
+  require('./invoicepay').ensure(db); // pagamentos de fatura (parciais/antecipados) + referências de origem: aditivo, sem mudar user_version
 }
 
 // v1 -> v2. Preserva users, incomes, settings, rules, categoria manual/ignorado e lançamentos manuais; reimporta o resto dos arquivos.
@@ -140,7 +141,11 @@ function migrate(db, { dbPath, inboxDir }) {
     if (dbPath && dbPath !== ':memory:' && ver === 5 && !q1(db, "SELECT 1 x FROM sqlite_master WHERE type='table' AND name='account_origins'") && q1(db, "SELECT 1 x FROM sqlite_master WHERE type='table' AND name='tx'")) {
       const bk = path.join(path.dirname(path.resolve(dbPath)), 'contas.backup-v5.sqlite'); if (!fs.existsSync(bk)) db.exec(`VACUUM INTO '${bk.replace(/'/g, "''")}'`);
     }
-    ensureSchema(db); inTx(db, () => { seedLimits(db); seedCategories(db); }); return { version: ver, migrated: false, from: ver, backup: null, missing: [] }; }
+    // Idem para os pagamentos de fatura: backup antes da PRIMEIRA criação de invoice_payments (nunca sobrescreve).
+    if (dbPath && dbPath !== ':memory:' && !q1(db, "SELECT 1 x FROM sqlite_master WHERE type='table' AND name='invoice_payments'") && q1(db, "SELECT 1 x FROM sqlite_master WHERE type='table' AND name='tx'")) {
+      const bk = path.join(path.dirname(path.resolve(dbPath)), 'contas.backup-pre-pagamentos.sqlite'); if (!fs.existsSync(bk)) db.exec(`VACUUM INTO '${bk.replace(/'/g, "''")}'`);
+    }
+    ensureSchema(db); inTx(db, () => { seedLimits(db); seedCategories(db); require('./invoicepay').backfill(db); }); return { version: ver, migrated: false, from: ver, backup: null, missing: [] }; }
   const hasTx = !!q1(db, "SELECT 1 x FROM sqlite_master WHERE type='table' AND name='tx'");
   const isV1 = ver === 0 && hasTx, old = hasTx && (ver === 0 || ver === 2 || ver === 3 || ver === 4);
   // Backup ANTES de qualquer alteração (nunca sobrescreve um backup existente).
@@ -154,6 +159,7 @@ function migrate(db, { dbPath, inboxDir }) {
     ensureSchema(db); // v2 -> v3 -> v4 -> v5 só acrescenta tabelas/colunas (idempotente); não reexecuta sementes de cartões
     if (ver < 2) { seedCards(db); seedLimits(db); if (isV1) missing = migrateV1Data(db, inboxDir); }
     migrateV4Data(db);
+    require('./invoicepay').backfill(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   });
   return { version: SCHEMA_VERSION, migrated: old, from: ver, backup, missing };

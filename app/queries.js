@@ -9,6 +9,7 @@ const Cat = require('./categories');
 const Clock = require('./clock');
 const Fc = require('./forecasts');
 const Pattern = require('./pattern');
+const IP = require('./invoicepay');
 const M = require('./money'); // dinheiro: acumula em centavos inteiros, converte na fronteira (ver money.js)
 
 const MONTH_RE = { test: (s) => L.isYM(s) }; // 01–12 e ano plausível
@@ -193,8 +194,15 @@ function summary(db, month, cardId = null, opts = {}) {
     const dues = rs.map((r) => r.due_date).filter(Boolean).sort();
     const due = dues.length ? dues[dues.length - 1] : (c && c.due_day ? `${month}-${L.pad(Math.min(c.due_day, L.daysIn(+month.slice(0, 4), +month.slice(5, 7))))}` : null);
     const pm = db.prepare('SELECT m.paid_date d, a.key IS NOT NULL auto FROM cash_marks m LEFT JOIN auto_marks a ON a.key=m.key AND a.undone=0 WHERE m.key=? AND m.paid_date IS NOT NULL').get(`fatura:${c ? c.id : 0}:${month}`);
+    // Pagamentos da fatura (invoice_payments): mesma função pura do fluxo (invoicepay.state), então tela, resumo e fluxo concordam em centavos. `total` (gasto) não muda.
+    const hist = c ? IP.list(db, { cardId: c.id, month }) : []; const live = hist.filter((p) => p.status === 'aplicado');
+    const ps = IP.state({ grossCents: Math.max(0, netC), payments: live, legacyPaidDate: pm ? pm.d : null });
+    const byPay = !pm && live.length > 0 && ps.status === 'quitada';
     byCard.push({
-      paid: pm ? { date: pm.d, auto: !!pm.auto } : null,
+      paid: pm ? { date: pm.d, auto: !!pm.auto } : (byPay ? { date: ps.lastPaymentDate, auto: false, byPayments: true } : null),
+      purchases: M.fromCents(rs.filter((r) => r.kind === 'despesa').reduce((a, r) => a + M.toCents(r.amount), 0)), refunds: M.fromCents(rs.filter((r) => r.kind === 'estorno').reduce((a, r) => a + M.toCents(r.amount), 0)),
+      payment: { status: ps.status, applied: M.fromCents(ps.appliedCents), residual: M.fromCents(ps.residualCents), excess: M.fromCents(ps.excessCents), lastDate: ps.lastPaymentDate, legacyPaidDate: ps.legacyPaidDate,
+        items: hist.map((p) => ({ id: p.id, date: p.date, amount: p.amount, status: p.status, origin: p.origin, note: p.note, reversedAt: p.reversedAt, sources: p.refs.map((r) => r.source_type) })) },
       id: c ? c.id : null, name: c ? c.name : 'Sem cartão', issuer: c ? c.issuer : '', brand: c ? c.brand : '', last4: c ? c.last4 : '', color: c ? c.color : '#64748b', active: c ? !!c.active : true,
       issuerBrand: c ? L.brandOf(c.issuer || c.name) : null, networkBrand: c && c.brand ? L.brandOf(c.brand) : null,
       total, creditoGerado: netC < 0 ? M.fromCents(-netC) : 0, limit: c && c.limit_value && !c.limit_group_id ? c.limit_value : null, usedPct: pool ? pool.usedPct : null, limitGroupId: c ? c.limit_group_id : null,

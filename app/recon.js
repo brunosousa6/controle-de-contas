@@ -4,6 +4,7 @@
 const M = require('./money');
 const Cash = require('./cashflow');
 const R = require('./reconcile');
+const IP = require('./invoicepay');
 
 const STATES = ['sugerido', 'ambiguo', 'nao_conciliado', 'confirmado', 'desfeito', 'ignorado'];
 const OUT = new Set(['fatura', 'parcela', 'conjunta', 'conjunta-extra']);
@@ -42,7 +43,7 @@ function settle(db, it, keys, today, reason) {
   const want = it.kind === 'entrada' ? (e) => e.kind === 'receita' : (e) => OUT.has(e.kind);
   for (const k of keys) { const e = by.get(k); if (!e) return fail('Compromisso não encontrado no fluxo atual.', 404); if (e.paid) return fail('Este compromisso já está baixado.', 409); if (!want(e)) return fail('O compromisso não combina com o tipo da linha do extrato.'); }
   const diff = M.fromCents(M.toCents(it.row_amount) - M.sumCents(keys, (k) => Math.abs(by.get(k).amount))); // centavos inteiros
-  const ok = R.applyKeys(db, keys, { uid: it.row_uid, date: it.row_date, amount: it.row_amount, desc: it.row_desc, diff }, { today, file: it.file, byUser: 1 });
+  const ok = R.applyKeys(db, keys, { uid: it.row_uid, date: it.row_date, amount: it.row_amount, desc: it.row_desc, diff, accountId: it.account_id }, { today, file: it.file, byUser: 1 });
   if (ok.length !== keys.length) return fail('Não foi possível marcar o compromisso como pago.', 409);
   db.prepare('UPDATE recon_items SET diff=?, kind=? WHERE id=?').run(diff, it.kind === 'entrada' ? 'entrada' : 'pagamento', it.id);
   done(db, it.id, 'confirmado', reason, ok);
@@ -53,7 +54,10 @@ function confirm0(db, id, today) {
   const it = getItem(db, id); if (!it) return fail('Item não encontrado.', 404);
   if (it.state !== 'sugerido') return fail('Só itens sugeridos podem ser confirmados; para os demais use Vincular.', 409);
   const keys = jparse(it.keys, []); if (!keys.length) return fail('Item sem compromisso sugerido: use Vincular.', 409);
-  if (it.kind === 'parcial') { done(db, id, 'confirmado', 'pagamento parcial confirmado pelo usuário (o compromisso continua em aberto pelo restante)', keys); return reply(db, id, today); }
+  if (it.kind === 'parcial') {
+    const f = IP.faturaKey(keys[0]); // fatura de cartão: o parcial vira pagamento registrado (abate o restante; nunca quita sozinho)
+    if (f) { const r = IP.record(db, { ...f, amount: it.row_amount, date: it.row_date, sourceType: 'extrato', sourceRef: it.row_uid, accountId: it.account_id, reactivate: true, note: 'pagamento parcial confirmado na central', evidence: ['pagamento parcial confirmado pelo usuário'] }); if (r.error) return fail(r.error, r.status); }
+    done(db, id,'confirmado', 'pagamento parcial confirmado pelo usuário (o compromisso continua em aberto pelo restante)', keys); return reply(db, id, today); }
   if (it.kind === 'estorno') { for (const k of keys) { const r = Cash.mark(db, k, { action: 'clear' }, today); if (r.error) return fail(r.error, 409); } done(db, id, 'confirmado', 'estorno confirmado: compromisso reaberto', keys); return reply(db, id, today); }
   const r = settle(db, it, keys, today, 'confirmado pelo usuário'); return r.error ? r : reply(db, id, today);
 }
@@ -76,6 +80,7 @@ function undo0(db, id, today) {
   if (it.state === 'ignorado') { db.prepare(`UPDATE recon_items SET state='nao_conciliado', reason='sem compromisso compatível', decided_at=NULL, at=${nowSql} WHERE id=?`).run(id); return reply(db, id, today); }
   if (it.state !== 'confirmado') return fail('Não há o que desfazer neste item.', 409);
   if (it.kind === 'estorno') return fail('O estorno confirmado não é desfeito aqui: marque o compromisso como pago no Saldo, se necessário.', 409);
+  if (it.kind === 'parcial') IP.reverseRef(db, 'extrato', it.row_uid, 'pagamento parcial desfeito na central');
   if (it.kind !== 'parcial') for (const k of jparse(it.keys, [])) { const live = db.prepare('SELECT 1 x FROM auto_marks WHERE key=? AND row_uid=? AND undone=0').get(k, it.row_uid); if (live) { const r = Cash.mark(db, k, { action: 'clear' }, today); if (r.error) return fail(r.error, 409); } }
   db.prepare(`UPDATE recon_items SET state='desfeito', reason='baixa desfeita pelo usuário', decided_at=COALESCE(decided_at, ${nowSql}), at=${nowSql} WHERE id=?`).run(id); // lápide: a próxima importação não reaplica
   return reply(db, id, today);

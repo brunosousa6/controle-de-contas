@@ -10,6 +10,7 @@ const Q = require('./queries');
 const Rec = require('./recurrences');
 const Fc = require('./forecasts');
 const Pat = require('./pattern');
+const IP = require('./invoicepay');
 
 const M = require('./money'); // centavos inteiros (política única de arredondamento)
 const cents = M.toCents;
@@ -65,7 +66,7 @@ function simulate(input) {
   const balAfter = new Map(daily.map((p) => [p.date, p.c]));
   const agenda = evs.filter((e) => e.state !== 'antes-da-ancora' && (e.eff >= e.owner.date || (e.state === 'pago' && e.eff >= addDays(e.owner.date, -45))))
     .sort((a, b) => (a.eff < b.eff ? -1 : a.eff > b.eff ? 1 : (b.cents > 0) - (a.cents > 0) || a.key.localeCompare(b.key)))
-    .map((e) => ({ key: e.key, kind: e.kind, label: e.label, date: e.date, effDate: e.eff, amount: reais(e.cents), state: e.state, month: e.month, known: e.known !== false, assumed: e.assumed || null,
+    .map((e) => ({ key: e.key, kind: e.kind, label: e.label, date: e.date, effDate: e.eff, amount: reais(e.cents), state: e.state, included: !!e.included, month: e.month, known: e.known !== false, assumed: e.assumed || null,
       accountId: e.accountId ?? null, account: e.accountName, viaTransfer: e.viaTransfer, status: e.meta && e.meta.status || null, meta: e.meta || null,
       balanceAfter: e.included && balAfter.has(e.eff) ? reais(balAfter.get(e.eff)) : null }));
 
@@ -167,6 +168,7 @@ function collect(db, { today = Loans.todayISO(), flow = null, withForecast = fal
     const k = `${r.month}|${r.card_id ?? ''}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r);
   }
   const credMap = Q.cardCredits(db); // crédito de cartão: abate só a fatura do mesmo cartão (nunca vira entrada de dinheiro)
+  const payMap = IP.appliedMap(db);
   const hasClosed = {}, notClosed = {};
   for (const [k, rs] of groups) {
     const [m, cid] = k.split('|'); const card = cid ? cards.get(+cid) : null;
@@ -181,8 +183,23 @@ function collect(db, { today = Loans.todayISO(), flow = null, withForecast = fal
     const open = rs.some((r) => !r.projected && !r.predicted && !r.forecast && !r.manual && r.due_real === 0);
     const status = open ? 'aberta' : rs.some((r) => !r.projected && !r.predicted && !r.forecast) ? 'fechada' : 'projetada';
     if (status === 'fechada') hasClosed[m] = true; else notClosed[m] = true;
-    ev({ key: `fatura:${cid || 0}:${m}`, kind: 'fatura', label: `Fatura ${card ? card.name : 'sem cartão'}`, date: due, amount: -total, accountId: card ? card.account_id ?? null : null, month: m, known: status === 'fechada', assumed,
-      meta: { cardId: card ? card.id : null, status, total, predicted: M.sumReais(rs.filter((r) => r.predicted), (r) => r.amount), forecast: M.sumReais(rs.filter((r) => r.forecast), (r) => r.amount) } });
+    // Pagamentos registrados (invoice_payments aplicados): a fatura projeta só o RESTANTE; cada pagamento é um evento próprio na sua data (abaixo).
+    // Marca legada "paga" = quitação: o que faltava saiu na data da marca (sem somar de novo os pagamentos). O gasto (`total`) não muda.
+    const fkey = `fatura:${cid || 0}:${m}`; const pays = card ? (payMap.get(`${card.id}|${m}`) || []) : [];
+    const ps = IP.state({ grossCents: cents(total), payments: pays, legacyPaidDate: markOf(fkey).paidDate });
+    const byPay = pays.length > 0 && ps.remainingCents === 0 && !ps.legacyPaidDate; // quitada só pelos pagamentos registrados
+    const label = `Fatura ${card ? card.name : 'sem cartão'}${pays.length && ps.remainingCents > 0 ? ' (restante após pagamento parcial)' : ''}`;
+    ev({ key: fkey, kind: 'fatura', label, date: due, amount: -reais(ps.remainingCents), accountId: card ? card.account_id ?? null : null, month: m, known: status === 'fechada', assumed,
+      ...(byPay ? { paid: true, paidDate: ps.lastPaymentDate, includeToday: false } : {}),
+      meta: { cardId: card ? card.id : null, status, total, predicted: M.sumReais(rs.filter((r) => r.predicted), (r) => r.amount), forecast: M.sumReais(rs.filter((r) => r.forecast), (r) => r.amount),
+        payment: { status: ps.status, applied: reais(ps.appliedCents), remaining: reais(ps.residualCents), excess: reais(ps.excessCents), ids: pays.map((p) => p.id) },
+        ...(pays.length ? { partialPaid: reais(ps.appliedCents), originalAmount: -total } : {}) } });
+  }
+  // Cada pagamento aplicado é uma saída na SUA data: antes/na âncora já está no saldo informado (não desconta de novo); depois dela, sai no dia do pagamento.
+  for (const ps of payMap.values()) for (const p of ps) {
+    if (p.date < `${from}-01`) continue; const card = cards.get(p.cardId);
+    input.events.push({ key: `pagamento-fatura:${p.id}`, kind: 'pagamento-fatura', label: `Pagamento da fatura ${card ? card.name : 'cartão'} (${p.month.slice(5)}/${p.month.slice(0, 4)})`, date: p.date, amount: -reais(p.amountCents),
+      accountId: p.accountId ?? (card ? card.account_id ?? null : null), month: p.date.slice(0, 7), known: true, paid: true, paidDate: p.date, includeToday: false, meta: { paymentId: p.id, cardId: p.cardId, invoiceMonth: p.month, origin: p.origin } });
   }
   if (withForecast) {
     for (const x of Fc.accountItems(db, { today, from, to })) {
@@ -218,6 +235,7 @@ function collect(db, { today = Loans.todayISO(), flow = null, withForecast = fal
   const prim0 = anchors.find((a) => a.accountId === prim) || anchors.slice().sort((a, b) => a.accountId - b.accountId)[0];
   for (const p of db.prepare("SELECT keys,row_amount,row_date FROM recon_items WHERE state='confirmado' AND kind='parcial'").all()) {
     let ks = []; try { ks = JSON.parse(p.keys); } catch { ks = []; }
+    if (IP.faturaKey(ks[0])) continue; // fatura de cartão: o parcial confirmado já é um pagamento registrado (invoice_payments) e foi abatido acima
     const e = input.events.find((x) => x.key === ks[0]); if (!e || e.paid || e.amount >= 0) continue;
     const own = anchors.find((a) => a.accountId === e.accountId) || prim0; if (!own || p.row_date > own.date) continue;
     const rest = Math.min(0, reais(cents(e.amount) + cents(p.row_amount))); e.meta = { ...(e.meta || {}), partialPaid: reais(cents((e.meta && e.meta.partialPaid) || 0) + cents(p.row_amount)), originalAmount: (e.meta && e.meta.originalAmount) ?? e.amount };
@@ -296,6 +314,7 @@ function mark(db, key, b, today = Loans.todayISO()) {
   if (r.ok) { // qualquer ação do usuário numa baixa automática a desfaz (lápide: o extrato não a reaplica); o item da central de revisão vira 'desfeito' quando nenhuma chave dele segue baixada
     const live = db.prepare('SELECT row_uid FROM auto_marks WHERE key=? AND undone=0').all(key);
     db.prepare('UPDATE auto_marks SET undone=1 WHERE key=?').run(key);
+    if (IP.faturaKey(key)) for (const a of live) IP.reverseRef(db, 'extrato', a.row_uid, 'baixa automática desfeita/alterada pelo usuário'); // o pagamento daquela linha do extrato deixa de contar (histórico preservado)
     for (const a of live) if (!db.prepare('SELECT 1 x FROM auto_marks WHERE row_uid=? AND undone=0').get(a.row_uid)) db.prepare("UPDATE recon_items SET state='desfeito', reason='baixa desfeita pelo usuário', decided_at=datetime('now','localtime') WHERE row_uid=? AND state='confirmado'").run(a.row_uid);
   }
   return r;
