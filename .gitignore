@@ -3,6 +3,7 @@
 .env.*
 # dados pessoais (extratos, faturas, banco local e backups)
 Dados Base/
+*.zip
 backups/
 *.sqlite
 *.sqlite-shm

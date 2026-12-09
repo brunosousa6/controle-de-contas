@@ -121,6 +121,41 @@ function backfill(db) {
     record(db, { cardId: +k[1], month: k[2], amount: it.row_amount, date: it.row_date, sourceType: 'extrato', sourceRef: it.row_uid, accountId: it.account_id, note: 'pagamento parcial confirmado na central', evidence: ['pagamento parcial confirmado pelo usuário'] });
   }
 }
+// Pagamento visto na FATURA do cartão (tx kind='pagamento', de OFX/CSV/PDF) -> referência de origem. Regras conservadoras (G2/T04):
+//  - mesma operação já registrada pelo extrato do banco (mesmo cartão, mesmo valor em centavos, data a até 5 dias, sem referência de cartão ainda) e ÚNICA: vira a 2ª referência do MESMO pagamento;
+//  - senão: registro 'sugerido' (NÃO conta no saldo) propondo a fatura anterior ao mês do arquivo (é o caso comum), para o usuário confirmar ou realocar;
+//  - um sugerido de cartão que depois ganha o gêmeo do banco é mesclado (referência movida; o sugerido fica 'revertido' com o motivo). Nada é apagado.
+// `alloc` (opcional): Map uid -> { month, evidence } com alocação provada pelo emissor (ex.: PDF com fatura anterior zerada): grava já 'aplicado'.
+const CARD_TYPES = ['fatura_pdf', 'fatura_ofx', 'fatura_csv'];
+const typeOfFile = (f) => (/\.pdf$/i.test(f || '') ? 'fatura_pdf' : /\.csv$/i.test(f || '') ? 'fatura_csv' : 'fatura_ofx');
+const dayDiff = (a, b) => Math.abs(Math.round((Date.parse(a + 'T00:00:00Z') - Date.parse(b + 'T00:00:00Z')) / 864e5));
+function twinOf(db, cardId, cents, date) {
+  const c = db.prepare(`SELECT p.* FROM invoice_payments p WHERE p.status='aplicado' AND p.card_id=? AND p.amount_cents=?
+    AND NOT EXISTS (SELECT 1 FROM invoice_payment_refs r WHERE r.payment_id=p.id AND r.source_type IN ('fatura_pdf','fatura_ofx','fatura_csv'))`).all(cardId, cents).filter((p) => dayDiff(p.date, date) <= 5);
+  return c;
+}
+function syncCardPayments(db, { alloc = new Map() } = {}) {
+  const res = { linked: 0, suggested: 0, applied: 0, ambiguous: 0, merged: 0 };
+  for (const t of db.prepare("SELECT uid,card_id,date,month,amount,file FROM tx WHERE kind='pagamento' AND ignored=0 AND card_id IS NOT NULL ORDER BY date, uid").all()) {
+    const type = typeOfFile(t.file); if (byRef(db, type, t.uid)) continue;
+    const cents = M.toCents(t.amount); if (!(cents > 0)) continue;
+    const tw = twinOf(db, t.card_id, cents, t.date);
+    if (tw.length === 1) { addRef(db, tw[0].id, type, t.uid); res.linked++; continue; }
+    const a = alloc.get(t.uid);
+    const prev = L.isYM(t.month) ? L.addMonthsYM(t.month, -1) : null;
+    const r = record(db, { cardId: t.card_id, month: a ? a.month : prev, amountCents: cents, date: t.date, sourceType: type, sourceRef: t.uid, status: a ? 'aplicado' : 'sugerido',
+      note: a ? 'pagamento informado na fatura do cartão' : (tw.length > 1 ? 'mais de um pagamento do extrato compatível: confira' : 'pagamento informado na fatura do cartão: confirme a fatura'),
+      evidence: a ? a.evidence : ['pagamento informado na fatura do cartão', 'fatura proposta: a anterior ao mês do arquivo'] });
+    if (r.ok) { if (a) res.applied++; else if (tw.length > 1) res.ambiguous++; else res.suggested++; }
+  }
+  // sugeridos de cartão que ganharam o gêmeo do banco depois: mescla
+  for (const s of db.prepare(`SELECT p.* FROM invoice_payments p WHERE p.status='sugerido' AND p.card_id IS NOT NULL AND EXISTS (SELECT 1 FROM invoice_payment_refs r WHERE r.payment_id=p.id AND r.source_type IN ('fatura_pdf','fatura_ofx','fatura_csv'))`).all()) {
+    const tw = twinOf(db, s.card_id, s.amount_cents, s.date).filter((p) => p.id !== s.id); if (tw.length !== 1) continue;
+    db.prepare('UPDATE invoice_payment_refs SET payment_id=? WHERE payment_id=?').run(tw[0].id, s.id);
+    db.prepare(`UPDATE invoice_payments SET status='revertido', reversed_at=${now}, reverse_reason=? WHERE id=?`).run(`mesma operação do pagamento #${tw[0].id} (extrato do banco)`, s.id); res.merged++;
+  }
+  return res;
+}
 const faturaKey = (key) => { const k = /^fatura:(\d+):(\d{4}-\d{2})$/.exec(String(key || '')); return k && +k[1] > 0 ? { cardId: +k[1], month: k[2] } : null; };
 
-module.exports = { state, ensure, record, addRef, reverse, reverseRef, allocate, list, appliedMap, backfill, faturaKey, getPayment: (db, id) => out(db, getPayment(db, id)), SOURCE_TYPES, STATUSES, DDL };
+module.exports = { state, ensure, record, addRef, reverse, reverseRef, allocate, list, appliedMap, backfill, faturaKey, syncCardPayments, CARD_TYPES, getPayment: (db, id) => out(db, getPayment(db, id)), SOURCE_TYPES, STATUSES, DDL };

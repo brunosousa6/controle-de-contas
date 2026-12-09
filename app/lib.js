@@ -176,7 +176,7 @@ function parseNubankCSV(text, file) {
     const occ = seen[k0] = (seen[k0] || 0) + 1;
     rows.push({
       date, desc: title, raw: title, merchant: inst.base, base: inst.base, amount: round2(Math.abs(amt)),
-      kind: amt < 0 ? 'pagamento' : 'despesa', inst_n: inst.n, inst_total: inst.total, uid: `${k0}#${occ}`,
+      kind: amt < 0 ? (/estorno|devolu|reembolso/i.test(title) && !/pagamento/i.test(title) ? 'estorno' : 'pagamento') : 'despesa', inst_n: inst.n, inst_total: inst.total, uid: `${k0}#${occ}`,
     });
   }
   const dn = String(file).match(/(\d{4}-\d{2}-\d{2})/);

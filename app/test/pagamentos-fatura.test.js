@@ -13,6 +13,7 @@ const Recon = require('../recon');
 const Q = require('../queries');
 const IP = require('../invoicepay');
 const DB = require('../db');
+const L = require('../lib');
 
 const TODAY = '2026-12-03';
 const pix = (d, v, memo = 'AURORA') => [d, -v, 'Pix - Enviado', `${d.slice(6)}/${d.slice(4, 6)} ${memo}`];
@@ -122,4 +123,44 @@ test('migração: tabelas aditivas, backup antes da 1ª criação, parcial confi
   assert.deepEqual(all(db, 'SELECT card_id,invoice_month,amount_cents,status FROM invoice_payments'), [{ card_id: 1, invoice_month: '2026-12', amount_cents: 30000, status: 'aplicado' }]);
   assert.equal(one(db, 'PRAGMA integrity_check').integrity_check, 'ok'); assert.deepEqual(all(db, 'PRAGMA foreign_key_check'), []);
   db.close();
+});
+
+// T04/T07: a mesma transferência no extrato do banco e na fatura do cartão (OFX positivo ou CSV negativo) é UM pagamento com duas referências, em qualquer ordem.
+const { OFX, CSV } = require('./helpers');
+const VISA = '5522000000001111';
+const cartaoOfx = (rows, bal = '-50.00') => OFX(VISA, '20261228', rows.map(([d, a, m]) => [d, Number(a).toFixed(2), m])).replace('<BALAMT>-1.00', `<BALAMT>${bal}`);
+function ouro(t) {
+  const acc = Number(t.db.prepare("INSERT INTO accounts(name,active) VALUES('Conta A',1)").run().lastInsertRowid);
+  const cid = one(t.db, "SELECT id FROM cards WHERE name='Ourocard Visa'").id;
+  t.db.prepare(`INSERT INTO tx(uid,source,card_id,date,charge_date,month,due_date,due_real,descr,base,amount,kind,category,modality,projected,manual)
+    VALUES('sint#ouro','Ourocard Visa',?,'2026-11-20','2026-12-09','2026-12','2026-12-09',1,'Loja Teste','Loja Teste',1000,'despesa','Outros','Crédito à vista',0,0)`).run(cid);
+  return { acc, cid };
+}
+const BANK = () => bank({ bal: '5000.00', dtasof: '20261203', rows: [pix('20261202', 1000, 'OUROCARD')] });
+const CARD = () => cartaoOfx([['20261202', 1000, 'PAGAMENTO RECEBIDO']], '0.00');
+const final = (t, cid) => ({ live: all(t.db, "SELECT id,amount_cents FROM invoice_payments WHERE status='aplicado'"), refs: all(t.db, 'SELECT source_type FROM invoice_payment_refs ORDER BY source_type').map((r) => r.source_type), c: card(t, { card: cid }) });
+
+for (const order of ['banco depois cartão', 'cartão depois banco']) {
+  test(`T04: mesma transferência no banco e na fatura do cartão = um pagamento, duas referências (${order}); reimportar não duplica`, () => {
+    const t = mk(); const { cid } = ouro(t);
+    const files = order === 'banco depois cartão' ? [['ext.ofx', BANK()], ['OUROCARD_VISA-Jan_27.ofx', CARD()]] : [['OUROCARD_VISA-Jan_27.ofx', CARD()], ['ext.ofx', BANK()]];
+    for (const [n, c] of files) { t.write(n, c); t.sync(); }
+    let f = final(t, cid);
+    assert.equal(f.live.length, 1); assert.equal(f.live[0].amount_cents, 100000); assert.deepEqual(f.refs, ['extrato', 'fatura_ofx']);
+    assert.equal(f.c.payment.applied, 1000); assert.equal(f.c.payment.residual, 0); assert.equal(f.c.total, 1000);
+    t.write('ext-copia.ofx', BANK()); t.write('OUROCARD_VISA-Jan_27-copia.ofx', CARD()); t.sync();
+    f = final(t, cid); assert.equal(f.live.length, 1); assert.equal(f.c.payment.applied, 1000);
+  });
+}
+
+test('T07/T04: pagamento só na fatura do cartão (OFX positivo ou CSV negativo) vira SUGESTÃO para a fatura anterior; não conta até confirmar; confirmar aplica', () => {
+  const t = mk(); const { cid } = ouro(t);
+  t.write('OUROCARD_VISA-Jan_27.ofx', CARD()); t.sync();
+  const p = one(t.db, 'SELECT * FROM invoice_payments');
+  assert.equal(p.status, 'sugerido'); assert.equal(p.card_id, cid); assert.equal(p.amount_cents, 100000);
+  assert.equal(card(t, { card: cid }).payment.applied, 0, 'sugestão não abate');
+  assert.equal(IP.allocate(t.db, p.id, { cardId: cid, month: '2026-12' }).ok, true);
+  assert.equal(card(t, { card: cid }).payment.residual, 0);
+  const csv = L.parseNubankCSV(CSV([['2026-12-02', 'Pagamento recebido', '-1000.00']]), 'Nubank_2027-01-10.csv');
+  assert.equal(csv.rows[0].kind, 'pagamento', 'CSV negativo também é pagamento');
 });

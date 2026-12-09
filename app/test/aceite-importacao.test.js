@@ -41,7 +41,7 @@ test('T06: estorno de compra no cartão (sem pagamento bancário) reduz o consum
   assert.equal(flow['2026-12'].receitas, 0, 'estorno não soma como receita'); assert.equal(flow['2026-12'].gastos, 50);
 });
 
-test('T06b: estorno no CSV Nubank (valor negativo, título "Estorno ...") não deveria virar pagamento', { todo: 'lib.js:parseNubankCSV classifica todo valor negativo como pagamento (linha kind: amt < 0), sem distinguir "Estorno"' }, () => {
+test('T06b: estorno no CSV Nubank (valor negativo, título "Estorno ...") vira estorno, não pagamento', () => {
   const t = mk({ files: { 'Nubank_2026-12-10.csv': CSV([['2026-11-10', 'Loja Teste', '100.00'], ['2026-11-15', 'Estorno Loja Teste', '-100.00'], ['2026-11-20', 'Mercado Teste', '30.00']]) } });
   t.sync();
   const est = kinds(t.db, "descr LIKE 'Estorno%'");
