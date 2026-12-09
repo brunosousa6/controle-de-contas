@@ -36,4 +36,30 @@ const warnings = (db) => compute(db).map((g) => ({ type: 'fatura_incompleta', ca
 // Map `${card_id}|${month}` -> diferença em centavos (para a estimativa)
 const gapCents = (db) => new Map(compute(db).map((g) => [`${g.card_id}|${g.month}`, cents(g.diff)]));
 
-module.exports = { compute, warnings, gapCents, MIN_GAP_C };
+// Diagnóstico da composição (G4), só leitura: compara grandezas equivalentes. O saldo oficial já desconta os pagamentos feitos ATÉ a data do saldo,
+// então o esperado é (compras − estornos) − pagamentos aplicados até essa data. Categorias:
+//   confere      oficial = linhas (±R$ 1)
+//   explicada    oficial = linhas − pagamentos já embutidos no saldo (adiantamento); nada a fazer, o restante do app usa linhas − pagamentos
+//   nao_explicada sobra diferença: o app NÃO inventa compra nem ajuste; mostra as causas possíveis para conferência
+// Linhas faltantes só são afirmadas pelo aviso `compute` (oficial maior que as linhas), que continua igual.
+const isoOf = (d) => (/^\d{8}$/.test(String(d || '')) ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}` : (/^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) ? d : null));
+function diagnose(db, { cardId = null, month = null } = {}) {
+  const imps = db.prepare('SELECT file,balance,balance_date,due_date,card_id,month,at FROM imports WHERE open=0 AND balance IS NOT NULL AND card_id IS NOT NULL AND month IS NOT NULL AND ' + L.OK_MONTH_SQL + ' ORDER BY at, file').all();
+  const last = new Map(); for (const i of imps) if ((cardId == null || i.card_id === cardId) && (!month || i.month === month)) last.set(`${i.card_id}|${i.month}`, i);
+  const out = [];
+  for (const [k, i] of last) {
+    const linesC = db.prepare("SELECT kind,amount FROM tx WHERE card_id=? AND month=? AND kind IN ('despesa','estorno') AND projected=0 AND manual=0").all(i.card_id, i.month).reduce((a, r) => a + (r.kind === 'estorno' ? -cents(r.amount) : cents(r.amount)), 0);
+    const asOf = isoOf(i.balance_date) || i.due_date || null;
+    const pays = db.prepare("SELECT amount_cents,date FROM invoice_payments WHERE status='aplicado' AND card_id=? AND invoice_month=?").all(i.card_id, i.month);
+    const beforeC = pays.filter((p) => !asOf || p.date <= asOf).reduce((a, p) => a + p.amount_cents, 0);
+    const officialC = -cents(i.balance); const expectedC = linesC - beforeC; const restC = officialC - expectedC;
+    let category, causes = [];
+    if (Math.abs(officialC - linesC) <= MIN_GAP_C) category = 'confere';
+    else if (beforeC > 0 && Math.abs(restC) <= MIN_GAP_C) { category = 'explicada'; causes = ['pagamento(s) antecipado(s) já descontado(s) no saldo oficial']; }
+    else { category = 'nao_explicada'; causes = restC > 0 ? ['lançamentos não detalhados no arquivo', 'saldo anterior não pago ou encargos'] : ['parcelas futuras listadas no arquivo', 'pagamento ou crédito não registrado no app']; }
+    out.push({ card_id: i.card_id, month: i.month, file: i.file, asOf, lines: reais(linesC), official: reais(officialC), paidBefore: reais(beforeC), expected: reais(expectedC), unexplained: reais(restC), category, causes, key: k });
+  }
+  return out.sort((a, b) => a.card_id - b.card_id || (a.month < b.month ? -1 : 1));
+}
+
+module.exports = { compute, warnings, gapCents, diagnose, MIN_GAP_C };

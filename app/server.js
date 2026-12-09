@@ -18,6 +18,7 @@ const Rec = require('./recurrences');
 const Fc = require('./forecasts');
 const Pattern = require('./pattern');
 const InvGap = require('./invoicegap');
+const IP = require('./invoicepay');
 const AutoBackup = require('./autobackup');
 const Inst = require('./installments');
 const Clock = require('./clock');
@@ -425,6 +426,23 @@ function createApp({ dbPath, inboxDir, port, env = {}, testAllowed = false, sync
     if (p === '/api/reconcile/reprocess' && M === 'POST') { // reprocessa a conciliação dos extratos que falharam (o saldo já foi gravado e não é tocado)
       const b = await readJson(req); const f = b.file === undefined || b.file === null ? null : String(b.file); if (f !== null && (f.length > 150 || f.includes('/') || f.includes('\\'))) return json(res, 400, { error: 'Arquivo inválido' });
       return json(res, 200, { ok: true, results: imp.reprocessReconcile(f), cashflow: CF.compute(db, { today: Loans.todayISO() }) });
+    }
+    // Pagamentos de fatura (parciais/antecipados/integrais): histórico, registro manual, desfazer (sem apagar) e alocação de sugestão. Valores em reais na API; centavos no banco.
+    if (p === '/api/invoice-payments' && M === 'GET') {
+      const cid = sp.get('card_id'), mo = sp.get('month'), st = sp.get('status');
+      if ((cid && !/^\d+$/.test(cid)) || (mo && !L.isYM(mo)) || (st && !IP.STATUSES.includes(st))) return json(res, 400, { error: 'Filtro inválido' });
+      return json(res, 200, { items: IP.list(db, { cardId: cid ? +cid : null, month: mo || null, status: st || null }), diagnosis: InvGap.diagnose(db, { cardId: cid ? +cid : null, month: mo || null }) });
+    }
+    if (p === '/api/invoice-payments' && M === 'POST') {
+      const b = await readJson(req); const amount = Number(b.amount);
+      if (!/^\d+$/.test(String(b.card_id)) || !L.isYM(b.month) || !(amount > 0) || !L.validDate(b.date)) return json(res, 400, { error: 'Informe card_id, month (AAAA-MM), amount (> 0) e date (AAAA-MM-DD).' });
+      const r = IP.record(db, { cardId: +b.card_id, month: b.month, amount, date: b.date, sourceType: 'manual', sourceRef: 'manual:' + crypto.randomUUID(), status: 'aplicado', note: String(b.note || '').slice(0, 200), evidence: ['informado pelo usuário'] });
+      return r.error ? json(res, r.status || 400, { error: r.error }) : json(res, 200, { ok: true, payment: r.payment, cashflow: CF.compute(db, { today: Loans.todayISO() }) });
+    }
+    if ((m = p.match(/^\/api\/invoice-payments\/(\d+)\/(reverse|allocate)$/)) && M === 'POST') {
+      const b = await readJson(req); const id = +m[1];
+      const r = m[2] === 'reverse' ? IP.reverse(db, id, String(b.reason || 'desfeito pelo usuário')) : IP.allocate(db, id, { cardId: b.card_id, month: b.month });
+      return r.error ? json(res, r.status || 400, { error: r.error }) : json(res, 200, { ok: true, payment: r.payment, cashflow: CF.compute(db, { today: Loans.todayISO() }) });
     }
     if (p === '/api/reconcile/holder' && M === 'PUT') { const r = Recon.setHolder(db, (await readJson(req)).name); return r.error ? json(res, r.status || 400, { error: r.error }) : json(res, 200, r); }
     if (p === '/api/upload' && M === 'POST') {
