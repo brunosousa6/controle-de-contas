@@ -22,7 +22,8 @@ function autoNote(e) {
 }
 function agendaRow(e, i) {
   const st = stateOf(e);
-  const btns = st === 'a-pagar' && e.kind !== 'receita' && e.markable !== false ? `<button class="btn sm" type="button" data-mark="${esc(e.key)}" data-act="paid">${icon('check', 'sm')} Marcar pago</button>`
+  const btns = e.kind === 'pagamento-fatura' ? '<small class="muted">pagamento registrado · desfaça na tela Cartões</small>' // pagamento de fatura: não é marca do fluxo; o histórico e o Desfazer ficam no cartão
+    : st === 'a-pagar' && e.kind !== 'receita' && e.markable !== false ? `<button class="btn sm" type="button" data-mark="${esc(e.key)}" data-act="paid">${icon('check', 'sm')} Marcar pago</button>`
     : st === 'pago' ? `${autoNote(e)}<button class="btn sm" type="button" data-mark="${esc(e.key)}" data-act="clear">Desfazer</button>`
     : st === 'perguntar' ? `<button class="btn sm primary" type="button" data-mark="${esc(e.key)}" data-act="paid">Já paguei</button><button class="btn sm" type="button" data-mark="${esc(e.key)}" data-act="unpaid">Ainda não paguei</button>` : '';
   const sub = [e.account, e.assumed ? `suposto: ${e.assumed}` : '', st === 'pago' ? 'pago' : '', st === 'fora' ? 'fora do saldo (pago antes da data do saldo)' : '', e.status === 'aberta' ? 'fatura aberta (parcial)' : ''].filter(Boolean).join(' · ');

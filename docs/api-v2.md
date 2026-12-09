@@ -305,3 +305,32 @@ Todas as rotas exigem sessão (401 sem ela), respondem JSON e não devolvem núm
 - `POST /api/reconcile/reprocess` corpo `{}` ou `{ "file": "nome.ofx" }` → refaz a conciliação dos extratos com erro (`imports.recon_error`) sem tocar no saldo → `{ ok, results:[{file,ok|error}], cashflow }`.
 - `PUT /api/reconcile/holder` corpo `{ "name": "Fulano de Tal" }` (até 80 caracteres; vazio apaga) → nome do titular, só local, usado para reconhecer transferência entre contas próprias.
 - `GET /api/cashflow` ganhou `overdue:[{key,kind,label,date,amount,anchorDate,account}]` (compromissos anteriores à âncora sem baixa: vencidos a confirmar, **não** descontados) e `recon:{reviews,items,errors}` (pendências).
+
+# Pagamentos de fatura (Faturas G1 a G5): campos e rotas acrescentados
+
+Compatibilidade: só foram acrescentados campos e rotas; nada existente mudou de nome ou significado.
+
+## GET /api/summary: novos campos em `byCard[]`
+- `purchases` (compras), `refunds` (estornos) e `payment`. O `total` continua sendo o **gasto** do cartão no mês (compras − estornos − crédito usado) e **não muda** com pagamento ou adiantamento.
+- `payment = { status, applied, residual, excess, lastDate, legacyPaidDate, items[] }`.
+  - `status` da fatura: `em_aberto` (nada aplicado), `parcial` (aplicado < obrigação), `quitada` (restante zero) ou `sem_valor` (fatura sem valor a pagar).
+  - `residual` (saldo restante) = `max(0, obrigação − pagamentos aplicados)`; `excess` = quanto os pagamentos aplicados passam da obrigação (> 0 pede conferência, não gera crédito sozinho).
+  - `items[] = { id, date, amount, status, origin, note, reversedAt, sources[] }`. `origin`: `extrato`, `fatura_pdf`, `fatura_ofx`, `fatura_csv` ou `manual`. `sources` guarda a evidência de origem.
+- Estados de um pagamento (`status`): `aplicado` (abate o restante), `sugerido` (visto na fatura do cartão ou no extrato, aguarda confirmação; não abate), `nao_alocado` (sem fatura definida) e `revertido` (desfeito: fica no histórico, não abate).
+- `paid` ganha `{ date, auto:false, byPayments:true }` quando a fatura foi quitada só por pagamentos registrados. A marca legada de "paga" (manual ou baixa automática) continua valendo como quitação, **sem dupla contagem**: o pagamento registrado não é somado de novo sobre uma fatura já marcada como paga (`legacyPaidDate` mostra essa marca).
+
+## Rotas
+- `GET /api/invoice-payments?card_id=&month=&status=` -> `{ items:[pagamento com referências], diagnosis:[{ card_id, month, asOf, lines, official, paidBefore, expected, unexplained, category, causes[] }] }`. `category`: `confere`, `explicada` ou `nao_explicada` (composição do saldo oficial da fatura). Filtro inválido: 400.
+- `POST /api/invoice-payments` `{ card_id, month:"AAAA-MM", amount(número > 0), date:"AAAA-MM-DD", note? }` registra pagamento ou adiantamento manual já `aplicado` (origem `manual`). 400/404 com `{ error }`.
+- `POST /api/invoice-payments/:id/reverse` `{ reason? }` desfaz sem apagar (status `revertido`).
+- `POST /api/invoice-payments/:id/allocate` `{ card_id, month }` confirma um pagamento `sugerido` (ou não alocado) naquela fatura.
+- As três de escrita respondem `{ ok, payment, cashflow }` (fluxo já recalculado).
+
+## Fluxo (`/api/cashflow`)
+- A fatura projeta no fluxo só o **restante** (obrigação − pagamentos aplicados).
+- Cada pagamento aplicado vira um evento `kind: "pagamento-fatura"` (`key: "pagamento-fatura:<id>"`) na data do próprio pagamento, com `meta:{ paymentId, cardId, invoiceMonth, origin }`. Pagamento até a data do saldo informado já está no saldo e não desconta de novo.
+- Itens da `agenda` trazem `included`.
+
+## Tela Cartões
+- Lista: cada cartão mostra Compras, Créditos/estornos, Pagamentos/adiantamentos, Saldo restante e o selo (Em aberto, Parcialmente paga, Quitada; mais Excesso a conferir e Sugestão a confirmar quando houver). Compras e créditos vêm dos lançamentos importados; pagamentos e restante são calculados pelo app.
+- Detalhe do cartão: lista dos pagamentos (data, valor, origem, estado) com "Desfazer" (reverse) nos aplicados e "Confirmar nesta fatura" (allocate) nos sugeridos, e formulário "Registrar pagamento/adiantamento".

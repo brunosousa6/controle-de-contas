@@ -1,5 +1,5 @@
 // Cartões: grupos de limite (cada grupo conta uma vez), cartões visuais, criar/editar/arquivar e detalhe com categorias, parcelas e lançamentos.
-import { S, $, $$, esc, money, mlong, fdate, fshort, MNL, api, num } from '../util.js';
+import { S, $, $$, esc, money, mlong, fdate, fshort, MNL, api, num, today } from '../util.js';
 import { icon, logo, toast, fail, formModal, confirmModal, barList, emptyState, textOn } from '../ui.js';
 import { invoiceBadge, invoiceTotalText, meterHTML, poolText, creditHTML } from '../cardparts.js';
 import { txTableHTML } from './tx.js';
@@ -83,6 +83,60 @@ async function removeGroup(g) {
   try { await api('/api/limit-groups/' + g.id, { method: 'DELETE' }); toast('Grupo excluído'); refresh(); } catch (e) { fail(e); }
 }
 
+// ---------- pagamentos da fatura (G5) ----------
+// Compras e créditos vêm dos lançamentos importados; pagamentos e restante são calculados pelo app (restante = obrigação − pagamentos aplicados). O gasto do mês não muda com pagamento.
+const PAY_ORIGIN = { extrato: 'extrato da conta', fatura_pdf: 'fatura (PDF)', fatura_ofx: 'fatura (OFX)', fatura_csv: 'fatura (CSV)', manual: 'informado por você' };
+const PAY_STATE = { aplicado: ['good', 'aplicado'], sugerido: ['warn', 'sugestão'], nao_alocado: ['warn', 'não alocado'], revertido: ['', 'desfeito'] };
+export function payStatusBadges(m) {
+  const p = m && m.payment; if (!p || m.invoiceStatus === 'sem-dados') return '';
+  const items = p.items || []; const out = [];
+  if (p.status === 'quitada') out.push('<span class="badge good">Quitada</span>');
+  else if (p.status === 'parcial') out.push('<span class="badge warn">Parcialmente paga</span>');
+  else if (p.status === 'em_aberto') out.push('<span class="badge">Em aberto</span>');
+  if (p.excess > 0) out.push(`<span class="badge warn" title="Os pagamentos aplicados passam do valor da fatura em ${esc(money(p.excess))}.">Excesso a conferir</span>`);
+  if (items.some((i) => i.status === 'sugerido')) out.push('<span class="badge warn">Sugestão a confirmar</span>');
+  return out.join(' ');
+}
+export function payBreakdownHTML(m) {
+  const p = m && m.payment; if (!p || m.invoiceStatus === 'sem-dados') return '';
+  const credits = (m.refunds || 0) + (m.creditUsed || 0);
+  return `<div class="kv pay-kv" style="margin:0"><div><div class="k">Compras</div><div class="v num">${money(m.purchases || 0)}</div></div>
+    <div><div class="k">Créditos/estornos</div><div class="v num">${money(credits)}</div></div>
+    <div><div class="k">Pagamentos/adiantamentos</div><div class="v num">${money(p.applied || 0)}</div></div>
+    <div><div class="k">Saldo restante</div><div class="v num">${money(p.residual || 0)}</div></div></div>
+    <p class="muted" style="margin:4px 0 0;font-size:12px">Compras e créditos: somados dos lançamentos importados. Pagamentos e saldo restante: calculado pelo app.</p>`;
+}
+function payItemsHTML(items) {
+  if (!items.length) return '<p class="muted">Nenhum pagamento registrado nesta fatura.</p>';
+  return `<ul class="rule-list">${items.map((i) => { const st = PAY_STATE[i.status] || ['', i.status];
+    return `<li${i.status === 'revertido' ? ' style="opacity:.6"' : ''}><span><b>${esc(fdate(i.date))}</b> · <span class="num">${esc(money(i.amount))}</span> · ${esc(PAY_ORIGIN[i.origin] || i.origin || 'origem desconhecida')} <span class="badge ${st[0]}">${esc(st[1])}</span>${i.note ? ` <small class="muted">${esc(i.note)}</small>` : ''}${i.status === 'revertido' && i.reversedAt ? ` <small class="muted">desfeito em ${esc(fdate(String(i.reversedAt).slice(0, 10)))}</small>` : ''}</span>
+      <span class="actions">${i.status === 'aplicado' ? `<button class="btn sm" type="button" data-pay-undo="${esc(i.id)}">Desfazer</button>` : ''}${i.status === 'sugerido' ? `<button class="btn sm primary" type="button" data-pay-alloc="${esc(i.id)}">Confirmar nesta fatura</button>` : ''}</span></li>`; }).join('')}</ul>`;
+}
+function paymentSection(m, cardId, month) {
+  return `<section class="card" aria-labelledby="h-pay"><h3 id="h-pay">Pagamentos da fatura de ${esc(mlong(month))}</h3>
+    <div style="margin:6px 0">${payStatusBadges(m)}</div>${payBreakdownHTML(m)}
+    <div style="margin-top:12px">${payItemsHTML((m.payment && m.payment.items) || [])}</div>
+    <form id="payForm" class="form" style="margin-top:12px"><label>Valor (R$)<input name="amount" required inputmode="decimal" placeholder="0,00"></label>
+      <label>Data<input name="date" type="date" required value="${esc(today())}"></label>
+      <label class="wide">Observação<input name="note" maxlength="200" placeholder="opcional"></label>
+      <div class="wide"><button class="btn primary" type="submit">Registrar pagamento/adiantamento</button> <span class="err" role="alert" id="payErr"></span></div></form>
+    <p class="help">O pagamento reduz só o saldo restante; o gasto do mês não muda. Dá para desfazer sem apagar o histórico.</p></section>`;
+}
+function wirePayments(v, cardId, month) {
+  const undo = async (id) => { await formModal({ title: 'Desfazer este pagamento?', intro: 'O pagamento fica no histórico como desfeito e o saldo restante da fatura volta a contá-lo.', body: '<div class="form"><label class="wide">Motivo (opcional)<input name="reason" maxlength="200"></label></div>', submitLabel: 'Desfazer pagamento', danger: true,
+    onSubmit: async (f) => { await api(`/api/invoice-payments/${id}/reverse`, { method: 'POST', body: { reason: val(f, 'reason') || 'desfeito pelo usuário' } }); } }) && (toast('Pagamento desfeito'), refresh(true)); };
+  $$('[data-pay-undo]', v).forEach((b) => b.addEventListener('click', () => undo(b.dataset.payUndo).catch(fail)));
+  $$('[data-pay-alloc]', v).forEach((b) => b.addEventListener('click', async () => { b.disabled = true; try { await api(`/api/invoice-payments/${b.dataset.payAlloc}/allocate`, { method: 'POST', body: { card_id: +cardId, month } }); toast('Pagamento confirmado nesta fatura'); refresh(true); } catch (e) { b.disabled = false; fail(e); } }));
+  const form = $('#payForm', v); if (!form) return;
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault(); const f = new FormData(form); const err = $('#payErr', v); err.textContent = '';
+    const amount = num(f.get('amount')); if (!(amount > 0)) { err.textContent = 'Informe um valor maior que zero.'; return; }
+    const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
+    try { await api('/api/invoice-payments', { method: 'POST', body: { card_id: +cardId, month, amount, date: val(f, 'date'), note: val(f, 'note') } }); toast('Pagamento registrado'); refresh(true); }
+    catch (er) { btn.disabled = false; err.textContent = er.message || 'Erro'; }
+  });
+}
+
 // ---------- limites ----------
 function poolTile(p) {
   const rc = p.reconciliation;
@@ -120,9 +174,10 @@ export async function renderList() {
         ${creditHTML(c.credit || m.credit) ? `<div>${creditHTML(c.credit || m.credit)}</div>` : ''}
         ${lp && lp.limit ? `<div>${meterHTML(lp)}<p class="muted" style="margin-top:4px;font-size:13px">${esc(poolText(lp))}${lp.shared ? ` · compartilhado: ${esc(lp.name)}` : ''}</p></div>` : `<div><button class="link" type="button" data-limit="${c.id}">informar limite</button> <span class="muted">(limite não informado)</span></div>`}
         ${adv ? `<div class="muted" style="font-size:13px">${esc(cap(MNL[+d.month.slice(5) - 1]))} paga em ${esc(fshort(m0.paid.date))} · <span class="num">${money(m0.total)}</span></div>` : ''}
+        ${!adv && m.payment && m.invoiceStatus !== 'sem-dados' ? `<div>${payStatusBadges(m)}</div><div>${payBreakdownHTML(m)}</div>` : ''}
         ${m.installments ? `<div class="muted">Parcelado no mês: <b class="num">${money(m.installments)}</b></div>` : ''}
         ${c.note ? `<div class="muted" style="font-size:13px">${esc(c.note)}</div>` : ''}
-        <div class="cc-actions">${c.active ? `<a class="btn sm" href="#/cartoes/${c.id}">Detalhes</a><button class="btn sm" type="button" data-edit="${c.id}">${icon('edit', 'sm')} Editar</button><button class="btn sm danger" type="button" data-arch="${c.id}">${icon('archive', 'sm')} Arquivar</button>`
+        <div class="cc-actions">${c.active ? `<a class="btn sm" href="#/cartoes/${c.id}">Detalhes e pagamentos</a><button class="btn sm" type="button" data-edit="${c.id}">${icon('edit', 'sm')} Editar</button><button class="btn sm danger" type="button" data-arch="${c.id}">${icon('archive', 'sm')} Arquivar</button>`
     : `<button class="btn sm" type="button" data-react="${c.id}">Reativar</button>`}</div></div></article>`;
   };
   v.innerHTML = `<div class="stack">
@@ -168,6 +223,7 @@ export async function renderDetail(id) {
       ${m.open ? `<div class="notice warn" style="margin-top:12px">${icon('info')}<div>Fatura <b>aberta/parcial</b>: ainda pode receber compras até o fechamento. Não compare este valor com outros meses; quando a fatura fechada chegar, ela substitui esta sem duplicar.</div></div>` : ''}
       ${card.note ? `<p class="muted" style="margin-top:10px">${esc(card.note)}</p>` : ''}
     </section>
+    ${m.payment && m.invoiceStatus !== 'sem-dados' ? paymentSection(m, id, S.month) : ''}
     <div class="grid g2">
       <section class="card"><h3>Categorias</h3><p class="sub">${esc(mlong(S.month))}, do maior para o menor</p>${cats.length ? barList(cats.map((c) => ({ ...c, key: `cat:${c.name}`, drill: key('cat', c.name, id) })), { total: catTotal, group: 'cardcat' }) : emptyState('Sem lançamentos neste vencimento.')}</section>
       <section class="card"><h3>Parcelas</h3><p class="sub">Parcelamentos ativos neste cartão</p>${parc.length ? `<div class="tablewrap"><table class="stack-m"><thead><tr><th>Compra</th><th>Parcela</th><th class="r">Valor</th><th class="r">Restam</th><th class="r">Falta pagar</th></tr></thead><tbody>${parc.map((p) => `<tr><td class="first"><span class="cell-name">${logo(p.brand, p.name)}<span class="t"><b>${esc(p.name)}</b></span></span></td><td data-l="Parcela">${p.current ? `${p.current}/${p.total}` : `—/${p.total}`}</td><td class="r num" data-l="Valor">${money(p.amount)}</td><td class="r num" data-l="Restam">${p.remaining}</td><td class="r num" data-l="Falta pagar"><b>${money(p.remainingValue)}</b></td></tr>`).join('')}</tbody></table></div>` : emptyState('Sem parcelamentos.')}</section>
@@ -177,5 +233,6 @@ export async function renderDetail(id) {
   $('#dEdit').addEventListener('click', () => editCard(card).catch(fail));
   const a = $('#dArch'); if (a) a.addEventListener('click', () => archive(card));
   const l = $('#dLimit'); if (l) l.addEventListener('click', () => editCard(card, 'limit_value').catch(fail));
+  wirePayments(v, id, S.month);
   enter(v);
 }
