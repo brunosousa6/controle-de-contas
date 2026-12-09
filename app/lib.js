@@ -126,7 +126,7 @@ function parseOFX(text, file) {
   const org = ((text.match(/<ORG>([^\n<]*)/) || [])[1] || '').trim();
   const bal = text.match(/<LEDGERBAL>\s*<BALAMT>([-\d.,]+)(?:<\/BALAMT>)?\s*<DTASOF>(\d+)/);
   const dtserver = ofxDate((text.match(/<DTSERVER>(\d+)/) || [])[1]);
-  const rows = []; const seen = {};
+  const rows = []; const seen = {}; const isCard = /<CCACCTFROM>/i.test(text);
   for (const b of text.matchAll(/<STMTTRN>([\s\S]*?)<\/STMTTRN>/g)) {
     const g = (k) => ((b[1].match(new RegExp(`<${k}>([^\\n<]*)`)) || [])[1] || '').trim();
     const dt = ofxDate(g('DTPOSTED')); const amt = parseMoney(g('TRNAMT'));
@@ -135,7 +135,9 @@ function parseOFX(text, file) {
     const raw = ((b[1].match(/<MEMO>([^\n<]*)/) || [])[1] || '').replace(/\s+$/, '');
     const memo = raw.replace(/\s+/g, ' ').trim();
     const inst = parseInstallment(memo);
-    const isPay = amt > 0 && /PGTO|PAGAMENTO/i.test(memo);
+    // Pagamento da fatura: positivo com PGTO/PAGAMENTO no texto. Na "Próxima Fatura" do Ourocard o MESMO pagamento vem NEGATIVO (sinal de compra), mas com
+    // TRNTYPE=CREDIT e texto começando por PGTO/PAGTO/PAGAMENTO: só a combinação dos dois sinais (e só em extrato de cartão) vira pagamento; nenhum sozinho decide.
+    const isPay = (amt > 0 && /PGTO|PAGAMENTO/i.test(memo)) || (amt < 0 && isCard && /^CREDIT$/i.test(g('TRNTYPE')) && /^(PGTO|PAGTO|PAGAMENTO)\b/i.test(memo));
     const k0 = sha([acct, dt, amt, memo].join('|'));
     const occ = seen[k0] = (seen[k0] || 0) + 1;
     rows.push({
