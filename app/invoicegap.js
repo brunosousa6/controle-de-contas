@@ -52,9 +52,10 @@ function diagnose(db, { cardId = null, month = null } = {}) {
     const asOf = isoOf(i.balance_date) || i.due_date || null;
     const pays = db.prepare("SELECT amount_cents,date FROM invoice_payments WHERE status='aplicado' AND card_id=? AND invoice_month=?").all(i.card_id, i.month);
     const beforeC = pays.filter((p) => !asOf || p.date <= asOf).reduce((a, p) => a + p.amount_cents, 0);
-    const officialC = -cents(i.balance); const expectedC = linesC - beforeC; const restC = officialC - expectedC;
+    const officialC = -cents(i.balance); let expectedC = linesC - beforeC; let restC = officialC - expectedC;
     let category, causes = [];
-    if (Math.abs(officialC - linesC) <= MIN_GAP_C) category = 'confere';
+    // oficial já BRUTO (= linhas): o pagamento antecipado não é divergência; a base esperada é a das linhas e nada fica "sem explicação"
+    if (Math.abs(officialC - linesC) <= MIN_GAP_C) { category = 'confere'; expectedC = linesC; restC = officialC - linesC; }
     else if (beforeC > 0 && Math.abs(restC) <= MIN_GAP_C) { category = 'explicada'; causes = ['pagamento(s) antecipado(s) já descontado(s) no saldo oficial']; }
     else { category = 'nao_explicada'; causes = restC > 0 ? ['lançamentos não detalhados no arquivo', 'saldo anterior não pago ou encargos'] : ['parcelas futuras listadas no arquivo', 'pagamento ou crédito não registrado no app']; }
     out.push({ card_id: i.card_id, month: i.month, file: i.file, asOf, lines: reais(linesC), official: reais(officialC), paidBefore: reais(beforeC), expected: reais(expectedC), unexplained: reais(restC), category, causes, key: k });
