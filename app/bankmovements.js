@@ -93,10 +93,95 @@ function list(db, f = {}) {
   return { total, limit, offset, items };
 }
 
+// ---- API (G2/T25): consulta paginada e decisão manual reversível. Nunca devolve uid, número da conta nem identificador de origem: só id, conta (id e nome), data, valor, descrição, tipo, status, categoria, vínculo e NOMES de arquivo.
+const LINK_KINDS = ['fatura_pagamento', 'parcela_emprestimo', 'receita', 'transferencia', 'conjunta'];
+const PATCH_KEYS = ['category', 'status', 'movement_type', 'link_kind', 'link_ref'];
+const likeEsc = (s) => String(s).replace(/[\\%_]/g, (c) => '\\' + c);
+const publicItem = (r, files) => ({
+  id: r.id, account_id: r.account_id, account_name: r.account_name || null, date: r.date, amount_cents: r.amount_cents, name: r.name, memo: r.memo, movement_type: r.movement_type, status: r.status, category: r.category || null,
+  link: r.link_kind ? { kind: r.link_kind, ref: r.link_ref || null } : null, manual: decided(r), sources: files,
+});
+function viewOf(db, ids) {
+  if (!ids.length) return [];
+  const rows = db.prepare(`SELECT m.*, a.name account_name FROM bank_movements m LEFT JOIN accounts a ON a.id=m.account_id WHERE m.id IN (${ids.map(() => '?').join(',')})`).all(...ids).map((r) => ({ ...r }));
+  const files = db.prepare('SELECT file FROM bank_movement_sources WHERE movement_id=? ORDER BY file');
+  const byId = new Map(rows.map((r) => [r.id, publicItem(r, files.all(r.id).map((x) => x.file))]));
+  return ids.map((i) => byId.get(i)).filter(Boolean);
+}
+// Filtros já validados pela rota: account, from, to, type, status, q, page (>=1), per (1..200). Ordem estável: data desc, id desc.
+function search(db, f = {}) {
+  ensure(db);
+  const w = []; const a = [];
+  if (f.account != null && f.account !== '') { w.push('m.account_id=?'); a.push(Number(f.account)); }
+  if (f.from) { w.push('m.date>=?'); a.push(f.from); }
+  if (f.to) { w.push('m.date<=?'); a.push(f.to); }
+  if (f.type) { w.push('m.movement_type=?'); a.push(f.type); }
+  if (f.status) { w.push('m.status=?'); a.push(f.status); }
+  if (f.q) { w.push("(m.name LIKE ? ESCAPE '\\' OR m.memo LIKE ? ESCAPE '\\')"); const l = `%${likeEsc(f.q)}%`; a.push(l, l); }
+  const where = w.length ? `WHERE ${w.join(' AND ')}` : '';
+  const per = Math.max(1, Math.min(200, Math.trunc(Number(f.per)) || 50)); const page = Math.max(1, Math.trunc(Number(f.page)) || 1);
+  const total = db.prepare(`SELECT COUNT(*) n FROM bank_movements m ${where}`).get(...a).n;
+  const ids = db.prepare(`SELECT m.id FROM bank_movements m ${where} ORDER BY m.date DESC, m.id DESC LIMIT ? OFFSET ?`).all(...a, per, (page - 1) * per).map((r) => r.id);
+  return { total, page, per, pages: Math.max(1, Math.ceil(total / per)), items: viewOf(db, ids) };
+}
+const one = (db, id) => viewOf(db, [Number(id)])[0] || null;
+const bad = (error, status = 400) => ({ error, status });
+// Valida o alvo do vínculo: o destino precisa existir (nunca vínculo inventado).
+function checkLink(db, id, kind, ref) {
+  if (!LINK_KINDS.includes(kind)) return 'Tipo de vínculo inválido.';
+  const r = ref == null ? '' : String(ref); const has = (t) => !!db.prepare("SELECT 1 x FROM sqlite_master WHERE type='table' AND name=?").get(t);
+  if (kind === 'conjunta') return r === 'conj_total' || r === '' ? null : 'Vínculo da conta conjunta não leva referência.';
+  if (!/^\d+(:\d+)?$/.test(r)) return 'Referência de vínculo inválida.';
+  if (kind === 'fatura_pagamento') return /^\d+$/.test(r) && has('invoice_payments') && db.prepare('SELECT 1 x FROM invoice_payments WHERE id=?').get(+r) ? null : 'Pagamento de fatura não encontrado.';
+  if (kind === 'parcela_emprestimo') { const [l, n] = r.split(':'); return n !== undefined && has('loan_payments') && db.prepare('SELECT 1 x FROM loan_payments WHERE loan_id=? AND n=?').get(+l, +n) ? null : 'Parcela de empréstimo não encontrada (use empréstimo:parcela).'; }
+  if (kind === 'receita') return /^\d+$/.test(r) && has('incomes') && db.prepare('SELECT 1 x FROM incomes WHERE id=?').get(+r) ? null : 'Receita não encontrada.';
+  if (kind === 'transferencia') return /^\d+$/.test(r) && +r !== id && db.prepare('SELECT 1 x FROM bank_movements WHERE id=?').get(+r) ? null : 'Movimento de contrapartida não encontrado.';
+  return 'Vínculo inválido.';
+}
+// Decisão manual (T25): categoria, status, tipo e vínculo. Qualquer mudança marca cat_manual=1 e auto_class=0: o classificador nunca a sobrescreve, nem a reimportação. Reversível por undoManual.
+function updateManual(db, id, body) {
+  ensure(db);
+  const m = db.prepare('SELECT * FROM bank_movements WHERE id=?').get(id); if (!m) return bad('Movimento não encontrado.', 404);
+  const b = body && typeof body === 'object' && !Array.isArray(body) ? body : null; if (!b) return bad('Corpo inválido.');
+  const keys = Object.keys(b); if (!keys.length) return bad('Nada a alterar.');
+  const extra = keys.filter((k) => !PATCH_KEYS.includes(k)); if (extra.length) return bad(`Campo não permitido: ${extra.join(', ')}.`);
+  const set = {};
+  if ('category' in b) {
+    if (b.category === null || b.category === '') set.category = null;
+    else {
+      if (typeof b.category !== 'string' || b.category.length > 60) return bad('Categoria inválida.');
+      const c = db.prepare("SELECT 1 x FROM sqlite_master WHERE type='table' AND name='categories'").get() ? db.prepare('SELECT name FROM categories WHERE name=?').get(b.category.trim()) : null;
+      if (!c) return bad('Categoria não cadastrada.'); set.category = c.name;
+    }
+  }
+  if ('status' in b) { if (!STATUSES.includes(b.status)) return bad('Status inválido (ativo, ignorado ou revisao).'); set.status = b.status; }
+  if ('movement_type' in b) { if (!TYPES.includes(b.movement_type)) return bad('Tipo de movimento inválido.'); set.movement_type = b.movement_type; }
+  if ('link_kind' in b || 'link_ref' in b) {
+    if (b.link_kind === null || b.link_kind === '') { if (b.link_ref != null && b.link_ref !== '') return bad('link_ref sem link_kind.'); set.link_kind = null; set.link_ref = null; }
+    else {
+      const kind = 'link_kind' in b ? b.link_kind : m.link_kind; const ref = 'link_ref' in b ? b.link_ref : kind === m.link_kind ? m.link_ref : null;
+      const err = checkLink(db, id, kind, ref); if (err) return bad(err, /não encontrad/.test(err) ? 404 : 400);
+      set.link_kind = kind; set.link_ref = kind === 'conjunta' ? 'conj_total' : String(ref);
+    }
+  }
+  const cols = Object.keys(set);
+  db.prepare(`UPDATE bank_movements SET ${cols.map((c) => `${c}=?`).join(',')}${cols.length ? ',' : ''} cat_manual=1, auto_class=0, updated_at=${NOW} WHERE id=?`).run(...cols.map((c) => set[c]), id);
+  return { ok: true, item: one(db, id) };
+}
+// Desfaz a decisão manual: volta à classificação automática (recalculada na hora). Idempotente (sem decisão manual não muda nada).
+function undoManual(db, id) {
+  ensure(db);
+  const m = db.prepare('SELECT * FROM bank_movements WHERE id=?').get(id); if (!m) return bad('Movimento não encontrado.', 404);
+  if (!decided(m)) return { ok: true, changed: false, item: one(db, id) };
+  db.prepare(`UPDATE bank_movements SET cat_manual=0, auto_class=0, category=NULL, status='ativo', link_kind=NULL, link_ref=NULL, movement_type='outro', updated_at=${NOW} WHERE id=?`).run(id);
+  classify(db);
+  return { ok: true, changed: true, item: one(db, id) };
+}
+
 // Preenche o ledger com extratos já importados (o sync pula arquivos sem mudança). Delega ao importador, que sabe reler da pasta de entrada. Idempotente; nunca toca em saldo nem conciliação.
 function reprocessBankStatements(db, importer) { return importer.reprocessMovements(); }
 
 // Classificação determinística e idempotente (G2/T23): ver movementclass.js. Nunca sobrescreve decisão manual.
 function classify(db, opts) { return require('./movementclass').classify(db, opts); }
 
-module.exports = { ensure, record, classify, removeFile, list, reprocessBankStatements, sweep, TYPES, STATUSES, DDL };
+module.exports = { ensure, record, classify, removeFile, list, search, updateManual, undoManual, reprocessBankStatements, sweep, TYPES, STATUSES, LINK_KINDS, DDL };

@@ -59,8 +59,14 @@ const refsOf = (db, id) => db.prepare('SELECT id, source_type, source_ref, at, u
 const byRef = (db, type, ref) => db.prepare('SELECT p.* FROM invoice_payment_refs r JOIN invoice_payments p ON p.id=r.payment_id WHERE r.source_type=? AND r.source_ref=?').get(type, String(ref));
 const out = (db, p) => (p ? {
   id: p.id, cardId: p.card_id, month: p.invoice_month, amount: M.fromCents(p.amount_cents), amountCents: p.amount_cents, date: p.date, status: p.status, origin: p.origin, accountId: p.account_id,
-  note: p.note, evidence: p.evidence ? JSON.parse(p.evidence) : [], createdAt: p.created_at, reversedAt: p.reversed_at, reverseReason: p.reverse_reason, reviewReason: p.review_reason || null, refs: refsOf(db, p.id),
+  note: p.note, evidence: p.evidence ? JSON.parse(p.evidence) : [], createdAt: p.created_at, reversedAt: p.reversed_at, reverseReason: p.reverse_reason, reviewReason: p.review_reason || null, mergeCandidate: mergeCandidateOf(db, p), refs: refsOf(db, p.id),
 } : null);
+// Item divergente (review_reason 'divergente:<tipo>:#N') cujo candidato N ainda é um pagamento vivo: pode ser a MESMA operação vista em duas fontes. Só informativo: a mesclagem é explícita (merge).
+function mergeCandidateOf(db, p) {
+  const k = /^divergente:([^:]+):#(\d+)$/.exec(p.review_reason || ''); if (!k || p.status === 'revertido') return null;
+  const t = db.prepare('SELECT id,card_id,status FROM invoice_payments WHERE id=?').get(+k[2]); if (!t || t.status === 'revertido' || t.id === p.id) return null;
+  return { into: t.id, kind: k[1], sameCard: t.card_id === p.card_id };
+}
 
 // Grava um pagamento (idempotente pela referência de origem: a mesma referência devolve o registro existente, sem duplicar).
 // o: { cardId, month, amount (reais) | amountCents, date, sourceType, sourceRef, status='aplicado', note, accountId, evidence:[] }
@@ -184,8 +190,28 @@ function allocate(db, id, { cardId, month, acknowledge = false }) {
   if (p.review_reason && !acknowledge) return fail('Este pagamento está em revisão (' + reviewText(p.review_reason) + '): confirme só se tiver certeza (acknowledge).', 409);
   const cid = Number(cardId); if (!cid || !L.isYM(month)) return fail('Informe o cartão e o mês da fatura.');
   if (!db.prepare('SELECT 1 x FROM cards WHERE id=?').get(cid)) return fail('Cartão não encontrado.', 404);
+  const cand = mergeCandidateOf(db, p); // antes de limpar o motivo: confirmar um divergente com candidato vivo conta o pagamento DUAS vezes se for a mesma operação
   db.prepare("UPDATE invoice_payments SET card_id=?, invoice_month=?, status='aplicado', review_reason=NULL WHERE id=?").run(cid, month, id);
-  return { ok: true, payment: out(db, getPayment(db, id)) };
+  return { ok: true, payment: out(db, getPayment(db, id)), ...(cand ? { merge_candidate: cand, warning: `Confirmado como pagamento separado, mas parece a mesma operação do pagamento #${cand.into}: use Mesclar para contar uma vez só.` } : {}) };
+}
+// Mesclagem EXPLÍCITA de um item divergente em outro pagamento do mesmo cartão (decisão do usuário; a rota exige confirm:true). UM pagamento lógico: as referências do item passam para o
+// pagamento de destino (histórico de fontes preservado, valor/data do destino prevalecem) e o item fica 'revertido' (registro mantido, não conta). Idempotente. Recusa cartões diferentes.
+function merge(db, id, intoId) {
+  const p = getPayment(db, id); if (!p) return fail('Pagamento não encontrado.', 404);
+  const t = getPayment(db, intoId); if (!t) return fail('Pagamento de destino não encontrado.', 404);
+  if (p.id === t.id) return fail('Escolha outro pagamento como destino.');
+  const done = /^mesma operação do pagamento #(\d+)/.exec(p.reverse_reason || '');
+  if (p.status === 'revertido') return done && +done[1] === t.id ? { ok: true, merged: false, already: true, payment: out(db, t), mergedItem: out(db, p) } : fail('Este pagamento está desfeito' + (done ? ` (mesclado no #${done[1]})` : '') + ': não pode ser mesclado.', 409);
+  if (t.status === 'revertido') return fail('O pagamento de destino está desfeito.', 409);
+  if (!p.card_id || p.card_id !== t.card_id) return fail('Só é possível mesclar pagamentos do mesmo cartão.', 409);
+  return sp(db, () => {
+    const moved = db.prepare('SELECT id,source_type FROM invoice_payment_refs WHERE payment_id=? ORDER BY id').all(p.id);
+    db.prepare('UPDATE invoice_payment_refs SET payment_id=? WHERE payment_id=?').run(t.id, p.id);
+    let ev = []; try { ev = JSON.parse(t.evidence || '[]'); } catch { ev = []; } ev.push(`mesclado a partir do pagamento #${p.id} (${moved.map((r) => r.source_type).join(', ') || 'sem fontes'}), confirmado pelo usuário`);
+    db.prepare('UPDATE invoice_payments SET evidence=? WHERE id=?').run(JSON.stringify(ev), t.id);
+    db.prepare(`UPDATE invoice_payments SET status='revertido', reversed_at=${now}, reverse_reason=?, review_reason=NULL WHERE id=?`).run(`mesma operação do pagamento #${t.id} (mesclado pelo usuário)`, p.id);
+    return { ok: true, merged: true, moved: moved.length, payment: out(db, getPayment(db, t.id)), mergedItem: out(db, getPayment(db, p.id)) };
+  });
 }
 function list(db, { cardId = null, month = null, status = null } = {}) {
   const w = []; const a = [];
@@ -303,4 +329,4 @@ function syncCardPayments(db, opts = {}) {
 }
 const faturaKey = (key) => { const k = /^fatura:(\d+):(\d{4}-\d{2})$/.exec(String(key || '')); return k && +k[1] > 0 ? { cardId: +k[1], month: k[2] } : null; };
 
-module.exports = { state, ensure, record, addRef, reverse, undoPayment, unlinkRef, reactivate, previewUndo, reverseRef, allocate, list, appliedMap, backfill, faturaKey, syncCardPayments, CARD_TYPES, getPayment: (db, id) => out(db, getPayment(db, id)), SOURCE_TYPES, STATUSES, DDL };
+module.exports = { state, ensure, record, addRef, reverse, undoPayment, unlinkRef, reactivate, merge, previewUndo, reverseRef, allocate, list, appliedMap, backfill, faturaKey, syncCardPayments, CARD_TYPES, getPayment: (db, id) => out(db, getPayment(db, id)), SOURCE_TYPES, STATUSES, DDL };

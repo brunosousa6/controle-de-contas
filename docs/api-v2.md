@@ -321,15 +321,18 @@ Compatibilidade: só foram acrescentados campos e rotas; nada existente mudou de
 
 ## Rotas
 - `GET /api/invoice-payments?card_id=&month=&status=` -> `{ items:[pagamento com referências], diagnosis:[{ card_id, month, asOf, lines, official, paidBefore, expected, unexplained, category, causes[] }] }`. `category`: `confere`, `explicada` ou `nao_explicada` (composição do saldo oficial da fatura). Filtro inválido: 400.
+- Cada item traz `mergeCandidate` (`{ into, kind, sameCard }` ou null): item divergente cujo candidato `into` ainda está vivo.
 - `POST /api/invoice-payments` `{ card_id, month:"AAAA-MM", amount(número > 0), date:"AAAA-MM-DD", note? }` registra pagamento ou adiantamento manual já `aplicado` (origem `manual`). 400/404 com `{ error }`.
 - `POST /api/invoice-payments/:id/reverse` `{ reason? }` legado: equivale a `undo` já confirmado (desfaz sem apagar, status `revertido`). Prefira `undo-preview` + `undo`.
 - `POST /api/invoice-payments/:id/allocate` `{ card_id, month, acknowledge? }` confirma um pagamento `sugerido` (ou não alocado) naquela fatura. Item em revisão (`reviewReason` `sem_fonte` ou `divergente:…`) exige `acknowledge:true`, senão 409.
+- Se o item divergente tem candidato vivo, a resposta traz também `merge_candidate:{ into, kind, sameCard }` e `warning`: confirmado como separado conta duas vezes; use Mesclar (rota `merge`).
 **Fontes de um pagamento (T11).** Um pagamento visto em várias fontes (extrato + fatura PDF/OFX/CSV, `refs[]`) é UM pagamento lógico. Cada ref traz `{ id, source_type, source_ref, at, valid, unlinkedAt, unlinkReason }`; só refs `valid` contam como evidência.
 - `POST /api/invoice-payments/:id/refs/:refId/unlink` `{ reason? }` desvincula só aquela fonte (a ref fica gravada com `unlinkedAt`; reimportar não a religa). Resposta `{ ok, unlinked, review, payment, cashflow }`. O pagamento continua `aplicado` se restar outra ref válida; ao desvincular a última, `review:true` e o pagamento vira `sugerido` com `reviewReason:"sem_fonte"` (não conta no saldo, nada é revertido). Fonte `manual`: 409. Fonte de outro pagamento/inexistente: 404. Idempotente (`unlinked:false`).
 - `GET /api/invoice-payments/:id/undo-preview` dry-run, não escreve. `{ ok, preview:{ impact, message, invoice:{ cardId, month, before, after }, cashflow:{ removedEvent:{ key, date, accountId, amountCents }, invoiceEvent:{ key, date, beforeCents, afterCents } }, refs, tombstone } }`; `before/after = { grossCents, appliedCents, remainingCents, excessCents, status }` (centavos, mesma função `invoicepay.state` do resumo e do fluxo). `impact:false` quando o pagamento não conta no saldo ou já está desfeito.
 - `POST /api/invoice-payments/:id/undo` `{ confirm:true, reason? }` desfaz o pagamento (status `revertido`; todas as refs ficam). Sem `confirm:true`: 400. É lápide: reimportar o extrato ou a fatura nunca o reativa.
 - `POST /api/invoice-payments/:id/reactivate` `{ confirm:true }` única forma de um pagamento desfeito voltar a contar (409 se não está desfeito ou foi mesclado automaticamente).
 - Fontes divergentes (valor com diferença dentro da tolerância, mesma quantia com data 6 a 30 dias distante, ou outro cartão) criam um pagamento `sugerido` com `reviewReason:"divergente:<valor|data|cartão>:#<id>"`; nunca fundem nem aplicam sozinhos. Sincronizar de novo não cria pagamento nem ref (idempotente).
+- `POST /api/invoice-payments/:id/merge` `{ into, confirm:true }` mescla o item divergente `:id` no pagamento `into` do mesmo cartão (um pagamento lógico). As refs do item passam para `into`; valor e data de `into` prevalecem; o item fica `revertido` com `reverseReason` "mesma operação do pagamento #N" (não conta); evidência registrada em `into`. Erros: 400 sem `confirm:true` ou sem `into`, ou `:id` igual a `into`; 404 pagamento (ou destino) não encontrado; 409 cartão diferente, item já mesclado em outro pagamento ou desfeito, ou destino desfeito. Idempotente: repetir com o mesmo destino devolve `{ ok:true, merged:false, already:true, payment, mergedItem }`. Resposta: `{ ok, merged, moved, payment, mergedItem, cashflow }` (`moved` = refs movidas).
 - Central de revisão e Saldo: `POST /api/reconcile/items/:id/undo` e desfazer a baixa no Saldo agora DESVINCULAM a fonte do extrato (mesma regra de `unlink`) em vez de reverter o pagamento inteiro.
 - As três de escrita respondem `{ ok, payment, cashflow }` (fluxo já recalculado).
 
@@ -341,3 +344,41 @@ Compatibilidade: só foram acrescentados campos e rotas; nada existente mudou de
 ## Tela Cartões
 - Lista: cada cartão mostra Compras, Créditos/estornos, Pagamentos/adiantamentos, Saldo restante e o selo (Em aberto, Parcialmente paga, Quitada; mais Excesso a conferir e Sugestão a confirmar quando houver). Compras e créditos vêm dos lançamentos importados; pagamentos e restante são calculados pelo app.
 - Detalhe do cartão: lista dos pagamentos (data, valor, origem, estado) com "Desfazer" (reverse) nos aplicados e "Confirmar nesta fatura" (allocate) nos sugeridos, e formulário "Registrar pagamento/adiantamento".
+
+# Movimentos bancários (G2/T24–T25)
+
+Ledger-sombra: `bank_movements` guarda os lançamentos dos extratos, já classificados. **Não alimenta** `summary`, cartões, `cashflow` nem insights. Todas as rotas exigem sessão (401 sem). Respostas não expõem uid nem número de conta: a conta aparece por `account_id` e `account_name`; `sources` lista os nomes dos arquivos importados.
+
+## GET /api/bank-movements
+- Filtros: `account` (id), `from` e `to` (AAAA-MM-DD), `type` (TYPES), `status` (STATUSES), `q` (texto em nome/memo, até 100 caracteres), `page` (≥ 1), `per` (1 a 200; padrão 50). Filtro inválido (formato, tipo, status, `per` > 200, `q` > 100): 400 `{ error:"Filtro inválido" }`.
+- TYPES: `pix_saida`, `pix_entrada`, `debito`, `tarifa`, `juros`, `credito`, `transferencia_propria`, `pagamento_cartao`, `parcela_emprestimo`, `receita`, `outro`.
+- STATUSES: `ativo`, `revisao`, `ignorado`.
+- Resposta: `{ total, page, per, pages, items[] }`. Cada item: `{ id, account_id, account_name, date, amount_cents, name, memo, movement_type, status, category, link:{kind,ref}|null, manual, sources[] }`. Ordem: data e id decrescentes.
+
+## GET /api/bank-movements/coverage?account=
+Só leitura: confere saldos (âncoras) contra movimentos. Nunca escreve nem corrige. Valores em centavos.
+- Convenção da âncora: `account_balances.date` é o DTASOF do extrato, lido como saldo ao fim do dia (já inclui os movimentos do dia). Entre âncoras `d1 < d2`, os movimentos de `(d1, d2]` explicam a variação: âncora(d1) + Σ movimentos = âncora(d2). Movimentos `ignorado` ficam de fora.
+- Tolerância: 1 centavo (`tolerance_cents: 1`).
+- Estados por intervalo:
+  - `completa`: a conta fecha.
+  - `divergente`: há movimentos no período e a conta não fecha; `diff_cents` mostra a diferença.
+  - `parcial`: não fecha e os extratos não cobrem o período (buraco maior que 5 dias): falta importar.
+  - `sem_cobertura`: nenhum movimento no intervalo, ou menos de duas âncoras. `diff_cents` é null; nunca tratado como zero.
+- Estado da conta = o pior dos intervalos. Estado geral = o pior entre contas (ordem: completa, sem_cobertura, parcial, divergente).
+- Resposta: `{ tolerance_cents, status, accounts:[{ account_id, account_name, status, anchors, latest_anchor_date, latest_anchor_cents, movement_count, movement_range, unverified_movements, files[], files_without_movements, counts, intervals[] (últimos 36), intervals_total, alerts[] }] }`.
+- Alertas (`alerts[].code`): `divergente`, `parcial`, `sem_cobertura`, `ancoras_insuficientes`, `arquivo_sem_movimentos`.
+
+## POST /api/bank-movements/reprocess
+Idempotente. Relê os extratos já importados, reclassifica e recalcula a cobertura. Não toca em saldo nem conciliação. Resposta: `{ ok, results, classified, coverage }`.
+
+## PATCH /api/bank-movements/:id
+Campos aceitos (outro campo: 400 "Campo não permitido"):
+- `category`: categoria cadastrada; `null` ou vazio limpa.
+- `status`: `ativo`, `revisao` ou `ignorado`.
+- `movement_type`: um dos TYPES.
+- `link_kind` (`fatura_pagamento`, `parcela_emprestimo`, `receita`, `transferencia`, `conjunta`) e `link_ref` (id do pagamento ou receita; `empréstimo:parcela`; id de outro movimento; `conjunta` usa `conj_total` automaticamente). Destino inexistente: 404. `link_kind` `null` remove o vínculo.
+
+Qualquer alteração vira decisão manual (`manual: true`): o classificador nunca a sobrescreve, nem na reimportação. Resposta: `{ ok, item }`. 404 se o movimento não existe.
+
+## POST /api/bank-movements/:id/undo-manual
+Desfaz a decisão manual e volta à classificação automática, recalculada na hora. Sem decisão manual: `{ ok, changed:false, item }` (idempotente). Com decisão: `{ ok, changed:true, item }`. 404 se o movimento não existe.

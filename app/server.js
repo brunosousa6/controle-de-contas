@@ -19,6 +19,8 @@ const Fc = require('./forecasts');
 const Pattern = require('./pattern');
 const InvGap = require('./invoicegap');
 const IP = require('./invoicepay');
+const BM = require('./bankmovements');
+const Coverage = require('./coverage');
 const AutoBackup = require('./autobackup');
 const Inst = require('./installments');
 const Clock = require('./clock');
@@ -451,8 +453,34 @@ function createApp({ dbPath, inboxDir, port, env = {}, testAllowed = false, sync
       const b = await readJson(req); const id = +m[1];
       if ((m[2] === 'undo' || m[2] === 'reactivate') && b.confirm !== true) return json(res, 400, { error: 'Confirmação obrigatória (confirm: true). Consulte antes a prévia em undo-preview.' });
       const r = m[2] === 'reverse' || m[2] === 'undo' ? IP.reverse(db, id, String(b.reason || 'desfeito pelo usuário')) : m[2] === 'reactivate' ? IP.reactivate(db, id) : IP.allocate(db, id, { cardId: b.card_id, month: b.month, acknowledge: b.acknowledge === true });
-      return r.error ? json(res, r.status || 400, { error: r.error }) : json(res, 200, { ok: true, payment: r.payment, cashflow: CF.compute(db, { today: Loans.todayISO() }) });
+      return r.error ? json(res, r.status || 400, { error: r.error }) : json(res, 200, { ok: true, payment: r.payment, ...(r.merge_candidate ? { merge_candidate: r.merge_candidate, warning: r.warning } : {}), cashflow: CF.compute(db, { today: Loans.todayISO() }) });
     }
+    // T11/merge: mesclar um item divergente em outro pagamento do mesmo cartão (um pagamento lógico; refs preservadas; o item fica desfeito, não conta). Exige confirm:true; idempotente.
+    if ((m = p.match(/^\/api\/invoice-payments\/(\d+)\/merge$/)) && M === 'POST') {
+      const b = await readJson(req);
+      if (b.confirm !== true) return json(res, 400, { error: 'Confirmação obrigatória (confirm: true).' });
+      if (!/^\d+$/.test(String(b.into))) return json(res, 400, { error: 'Informe o pagamento de destino (into).' });
+      const r = IP.merge(db, +m[1], +b.into); return r.error ? json(res, r.status || 400, { error: r.error }) : json(res, 200, { ...r, cashflow: CF.compute(db, { today: Loans.todayISO() }) });
+    }
+    // G2/T25: movimentos bancários (ledger-sombra: não alimenta summary/cards/cashflow). Respostas sem uid, número de conta nem identificador de origem.
+    if (p === '/api/bank-movements' && M === 'GET') {
+      const g = (k) => { const v = sp.get(k); return v === null || v === '' ? null : v; };
+      const acc = g('account'), from = g('from'), to = g('to'), type = g('type'), st = g('status'), qq = g('q'), page = g('page'), per = g('per');
+      if ((acc && !/^\d+$/.test(acc)) || (from && !L.validDate(from)) || (to && !L.validDate(to)) || (type && !BM.TYPES.includes(type)) || (st && !BM.STATUSES.includes(st))
+        || (page && !/^[1-9]\d{0,6}$/.test(page)) || (per && !/^[1-9]\d{0,2}$/.test(per)) || (per && +per > 200) || (qq && qq.length > 100)) return json(res, 400, { error: 'Filtro inválido' });
+      return json(res, 200, BM.search(db, { account: acc, from, to, type, status: st, q: qq, page, per }));
+    }
+    if (p === '/api/bank-movements/coverage' && M === 'GET') {
+      const acc = sp.get('account'); if (acc && !/^\d+$/.test(acc)) return json(res, 400, { error: 'Filtro inválido' });
+      return json(res, 200, Coverage.compute(db, { accountId: acc ? +acc : null }));
+    }
+    if (p === '/api/bank-movements/reprocess' && M === 'POST') { // idempotente: relê os extratos já importados (sem tocar em saldo nem conciliação) e reclassifica
+      const results = imp.reprocessMovements(); return json(res, 200, { ok: true, results, classified: BM.classify(db), coverage: Coverage.compute(db) });
+    }
+    if ((m = p.match(/^\/api\/bank-movements\/(\d+)$/)) && M === 'PATCH') {
+      const r = BM.updateManual(db, +m[1], await readJson(req)); return r.error ? json(res, r.status || 400, { error: r.error }) : json(res, 200, r);
+    }
+    if ((m = p.match(/^\/api\/bank-movements\/(\d+)\/undo-manual$/)) && M === 'POST') { const r = BM.undoManual(db, +m[1]); return r.error ? json(res, r.status || 400, { error: r.error }) : json(res, 200, r); }
     if (p === '/api/reconcile/holder' && M === 'PUT') { const r = Recon.setHolder(db, (await readJson(req)).name); return r.error ? json(res, r.status || 400, { error: r.error }) : json(res, 200, r); }
     if (p === '/api/upload' && M === 'POST') {
       const name = safeUploadName(url.searchParams.get('name'));

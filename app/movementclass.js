@@ -116,7 +116,7 @@ function classify(db, { accountId = null } = {}) {
   const ctx = loadContext(db); const claimed = { loan: new Set(), income: new Set() };
   const res = new Map(); const pool = [];
   for (const m of rows) {
-    if (skipped(m)) continue;
+    if (skipped(m)) { if (m.link_kind === 'parcela_emprestimo' && m.link_ref) claimed.loan.add(m.link_ref); continue; } // parcela já ligada à mão não é oferecida a outro movimento
     const t = norm(`${m.name} ${m.memo}`); m.t = t;
     const p = pre(m, t, ctx, claimed);
     if (p) { res.set(m.id, p); continue; }
