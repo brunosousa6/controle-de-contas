@@ -1,0 +1,67 @@
+{
+  "pacote": "Controle de Contas - Evolucao Completa V2",
+  "referencia_head": "14fcbc099fe97404a2dfda9ad0184444823b76a6",
+  "data": "2026-12-10",
+  "documents": [
+    {
+      "file": "00_COMECE_AQUI.md",
+      "size_bytes": 7771,
+      "sha256": "673c3b98c5db94f4450a178b67388f2530e67d5758fa5d585701505f8fe22169"
+    },
+    {
+      "file": "01_DIAGNOSTICO_VERIFICADO.md",
+      "size_bytes": 7350,
+      "sha256": "e1feeef2499b3586f1df49428ac3e3ac18fe31006df2c094b50ad6b47c069013"
+    },
+    {
+      "file": "02_BACKLOG_E_GATES.md",
+      "size_bytes": 12540,
+      "sha256": "38c3fcea0f26240a222de1c31dee44ddcbe9de56f4c861513c75f49fc5bfc848"
+    },
+    {
+      "file": "03_REGRAS_FINANCEIRAS.md",
+      "size_bytes": 9849,
+      "sha256": "8afdb31c78e053f928fc9242fd617d7f618235f5f4dc52374adb841f8ee1e74d"
+    },
+    {
+      "file": "04_FRONTEND_E_EXPERIENCIA.md",
+      "size_bytes": 9234,
+      "sha256": "b1050b8e5b62bb201093cdb194d62ce58f6dd6f9ef8f399a96e4710c95483454"
+    },
+    {
+      "file": "05_IMPORTACOES_E_CONCILIACAO.md",
+      "size_bytes": 8083,
+      "sha256": "7091bba995c657522fa51ba468a0899a00e5fea6eeb6061731f7217b89824e33"
+    },
+    {
+      "file": "06_TESTES_DE_ACEITE.md",
+      "size_bytes": 8957,
+      "sha256": "1b4fbdcd508b1cc2c06709f1294c4de65c5d74561ead12d603fd36b6e471e194"
+    },
+    {
+      "file": "07_SKILLS_AGENTES_E_CREDITOS.md",
+      "size_bytes": 9067,
+      "sha256": "c7f7b5c751e792644705d0bad99261df4e04c25a8a6c955b132cd87f9d1d20a2"
+    },
+    {
+      "file": "08_REFERENCIAS_GITHUB.md",
+      "size_bytes": 5242,
+      "sha256": "f4ec26207386ff37c1861f0f8aeaa03d2f76a61b3fc7d1b6308d15ee8213623d"
+    },
+    {
+      "file": "09_CRITERIOS_DE_ENTREGA.md",
+      "size_bytes": 7095,
+      "sha256": "c6458aa706a96a49351af6c370834e205170a914f9bcfb0929870ac85771b04b"
+    },
+    {
+      "file": "10_BRIEFS_DE_AGENTES.md",
+      "size_bytes": 7623,
+      "sha256": "f9a5cbfdd26a2255acc3d0de9d17793668dfb388970c453712a0fefdd8ad5497"
+    },
+    {
+      "file": "LEIA_ME.md",
+      "size_bytes": 3762,
+      "sha256": "fa49dc9a3f1bcb962bad133fa4f10a625923ed41a01d5f03c49ad2a27d99201d"
+    }
+  ]
+}

@@ -3,6 +3,8 @@
 Fonte da direção: `docs/CONTROLE_DE_CONTAS_PLANO_DE_EVOLUCAO.md`. Branch de trabalho: `feat/evolucao-financeira` (criada a partir de `main` @ `f80e3a1`).
 Este arquivo nunca contém valores financeiros reais. Ele serve de memória para retomar o trabalho.
 
+> Execução do pacote V2 (10/12/2026, branch `feat/controle-contas-produto-v2`): ver `docs/EXECUCAO_PRODUTO_V2_STATUS.md`.
+
 ## Ambiente (Fase 0)
 
 | Item | Estado |
