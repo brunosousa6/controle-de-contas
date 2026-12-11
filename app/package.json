@@ -19,5 +19,8 @@
   },
   "engines": {
     "node": ">=24"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.0"
   }
 }
