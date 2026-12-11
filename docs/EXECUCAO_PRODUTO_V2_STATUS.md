@@ -6,8 +6,8 @@ O status geral continua em `docs/EVOLUCAO_STATUS.md`. Este arquivo nunca contém
 
 ## Retomada (ler só isto)
 
-- Último gate: G0 (em execução)
-- Tarefa ativa: G0/T03 (capturas) e G1/T12–T13
+- Último gate: G1 fechado (testes sintéticos); homologação pessoal PENDENTE
+- Tarefa ativa: G2/T20 (modelo de movimentos bancários)
 - Decisão pendente do usuário: o desfazer pela fonte dupla mantém o pagamento enquanto houver outra fonte? (hoje reverte o pagamento inteiro)
 - Próximo bloqueio conhecido: homologação com cópia da base real (precisa de autorização do dono)
 
@@ -28,6 +28,8 @@ O status geral continua em `docs/EVOLUCAO_STATUS.md`. Este arquivo nunca contém
 | G0 | T01 baseline | PASSOU | `npm ci` ok; `privacy-check` ok; `npm run test:public`: 206 testes, 206 passaram, 0 falharam, 0 pulados | — |
 | G0 | T02 ambiente paralelo sintético | PASSOU | `npm run dev:sintetico` (porta 3100, banco/entrada/backups temporários, `SEED_LOCAL`=exemplo; recusa porta 3000 e `app/contas.sqlite`); `test/dev-sintetico.test.js` 4/4 | G0/T02 |
 | G1 | T10–T11 invariantes de fatura e reversão de fonte dupla | PASSOU | `diagnose` sem diferença falsa com saldo oficial bruto (reproduzido); F01/F02/F03/F07, T11-a/b em `test/g1-invariantes.test.js` 7/7; públicos 213/213 | 82ae680 |
+| G1 | T12 compatibilidade de fontes (CSV/OFX, sinais, duplicatas legítimas, parcelas, decisão manual) | PASSOU | defeito reproduzido e corrigido: mesma fatura em CSV e OFX projetava parcelas futuras em dobro; `test/g1-fontes.test.js` 8 pass + 1 todo (limite: par idêntico do mesmo dia partido entre reexportações) | 2ee5e90 |
+| G1 | T13 roteiro de homologação e comparador | PASSOU | `npm run homologar` (copiar/retrato/comparar, só leitura no retrato); `test/homologar.test.js` 6/6 em bancos sintéticos; `docs/HOMOLOGACAO_BASE_REAL.md`. Execução na base real: PENDENTE (autorização) | G1/T13 |
 | G0 | T03 capturas das 14 páginas (1440x900 e 390x844) | PARCIAL | Desktop: 14/14 rotas capturadas na instância sintética via Claude in Chrome (viewport real 1536x791 por causa da escala do Windows; capturas só locais, fora do Git). Console: 0 erros do app (só de extensão do navegador). Rede: 72 chamadas `/api` em 14 navegações; `summary`, `cards`, `cashflow` e `insights` são recarregados a cada troca de página (13–16 vezes; pior caso ~1,7 s). Mobile 390x844: BLOQUEADO no Chrome (a janela maximizada não redimensiona); fica para o Playwright do G6 (T60) | — |
 
 ## Achados do G0
