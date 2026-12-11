@@ -12,7 +12,9 @@ test('G5 cartões: mostra compras, créditos, pagamentos, restante e selos de st
 });
 test('G5 cartões: formulário e botões chamam as rotas de pagamento com o mês exibido', () => {
   assert.match(src, /api\('\/api\/invoice-payments', \{ method: 'POST'/);
-  assert.match(src, /\/api\/invoice-payments\/\$\{id\}\/reverse/); assert.match(src, /\/api\/invoice-payments\/\$\{b\.dataset\.payAlloc\}\/allocate/);
+  // T11: desfazer = prévia (undo-preview) + confirmação (confirm: true) pela rota undo; desvincular fonte e reativar têm rota própria; todas pelo helper `post` de /api/invoice-payments/:id/<ação>
+  assert.match(src, /\/api\/invoice-payments\/\$\{id\}\/undo-preview/); assert.match(src, /post\(id, 'undo', \{ confirm: true/); assert.match(src, /refs\/\$\{b\.dataset\.ref\}\/unlink/); assert.match(src, /'reactivate', \{ confirm: true/);
+  assert.match(src, /\/api\/invoice-payments\/\$\{id\}\/\$\{act\}/); assert.match(src, /post\(b\.dataset\.payAlloc, 'allocate'/); assert.match(src, /Desvincular/); assert.match(src, /Desfazer pagamento/);
   assert.match(src, /card_id: \+cardId, month/);
   assert.match(src, /Desfazer/); assert.match(src, /Confirmar nesta fatura/); assert.match(src, /Registrar pagamento\/adiantamento/);
 });

@@ -322,8 +322,15 @@ Compatibilidade: só foram acrescentados campos e rotas; nada existente mudou de
 ## Rotas
 - `GET /api/invoice-payments?card_id=&month=&status=` -> `{ items:[pagamento com referências], diagnosis:[{ card_id, month, asOf, lines, official, paidBefore, expected, unexplained, category, causes[] }] }`. `category`: `confere`, `explicada` ou `nao_explicada` (composição do saldo oficial da fatura). Filtro inválido: 400.
 - `POST /api/invoice-payments` `{ card_id, month:"AAAA-MM", amount(número > 0), date:"AAAA-MM-DD", note? }` registra pagamento ou adiantamento manual já `aplicado` (origem `manual`). 400/404 com `{ error }`.
-- `POST /api/invoice-payments/:id/reverse` `{ reason? }` desfaz sem apagar (status `revertido`).
-- `POST /api/invoice-payments/:id/allocate` `{ card_id, month }` confirma um pagamento `sugerido` (ou não alocado) naquela fatura.
+- `POST /api/invoice-payments/:id/reverse` `{ reason? }` legado: equivale a `undo` já confirmado (desfaz sem apagar, status `revertido`). Prefira `undo-preview` + `undo`.
+- `POST /api/invoice-payments/:id/allocate` `{ card_id, month, acknowledge? }` confirma um pagamento `sugerido` (ou não alocado) naquela fatura. Item em revisão (`reviewReason` `sem_fonte` ou `divergente:…`) exige `acknowledge:true`, senão 409.
+**Fontes de um pagamento (T11).** Um pagamento visto em várias fontes (extrato + fatura PDF/OFX/CSV, `refs[]`) é UM pagamento lógico. Cada ref traz `{ id, source_type, source_ref, at, valid, unlinkedAt, unlinkReason }`; só refs `valid` contam como evidência.
+- `POST /api/invoice-payments/:id/refs/:refId/unlink` `{ reason? }` desvincula só aquela fonte (a ref fica gravada com `unlinkedAt`; reimportar não a religa). Resposta `{ ok, unlinked, review, payment, cashflow }`. O pagamento continua `aplicado` se restar outra ref válida; ao desvincular a última, `review:true` e o pagamento vira `sugerido` com `reviewReason:"sem_fonte"` (não conta no saldo, nada é revertido). Fonte `manual`: 409. Fonte de outro pagamento/inexistente: 404. Idempotente (`unlinked:false`).
+- `GET /api/invoice-payments/:id/undo-preview` dry-run, não escreve. `{ ok, preview:{ impact, message, invoice:{ cardId, month, before, after }, cashflow:{ removedEvent:{ key, date, accountId, amountCents }, invoiceEvent:{ key, date, beforeCents, afterCents } }, refs, tombstone } }`; `before/after = { grossCents, appliedCents, remainingCents, excessCents, status }` (centavos, mesma função `invoicepay.state` do resumo e do fluxo). `impact:false` quando o pagamento não conta no saldo ou já está desfeito.
+- `POST /api/invoice-payments/:id/undo` `{ confirm:true, reason? }` desfaz o pagamento (status `revertido`; todas as refs ficam). Sem `confirm:true`: 400. É lápide: reimportar o extrato ou a fatura nunca o reativa.
+- `POST /api/invoice-payments/:id/reactivate` `{ confirm:true }` única forma de um pagamento desfeito voltar a contar (409 se não está desfeito ou foi mesclado automaticamente).
+- Fontes divergentes (valor com diferença dentro da tolerância, mesma quantia com data 6 a 30 dias distante, ou outro cartão) criam um pagamento `sugerido` com `reviewReason:"divergente:<valor|data|cartão>:#<id>"`; nunca fundem nem aplicam sozinhos. Sincronizar de novo não cria pagamento nem ref (idempotente).
+- Central de revisão e Saldo: `POST /api/reconcile/items/:id/undo` e desfazer a baixa no Saldo agora DESVINCULAM a fonte do extrato (mesma regra de `unlink`) em vez de reverter o pagamento inteiro.
 - As três de escrita respondem `{ ok, payment, cashflow }` (fluxo já recalculado).
 
 ## Fluxo (`/api/cashflow`)

@@ -63,7 +63,8 @@ test('T02: adiantamento de 300 antes da âncora: restante 700 no vencimento, os 
   t.write('ext-copia.ofx', bank({ bal: '5000.00', dtasof: '20261203', rows: [pix('20261202', 300)] })); t.sync();
   assert.equal(one(t.db, 'SELECT COUNT(*) n FROM invoice_payments').n, 1);
   assert.equal(Recon.undo(t.db, it.id, TODAY).ok, true);
-  const u = card(t, s); assert.equal(u.payment.residual, 1000); assert.equal(u.payment.items[0].status, 'revertido', 'histórico preservado');
+  const u = card(t, s); assert.equal(u.payment.residual, 1000); assert.equal(u.payment.items[0].status, 'sugerido', 'T11: era a ÚNICA fonte; sem fonte válida o pagamento vai para revisão (não conta), histórico preservado');
+  assert.equal(one(t.db, 'SELECT review_reason r FROM invoice_payments').r, 'sem_fonte');
   assert.equal(evOf(t, s.fatura).amount, -1000);
 });
 
@@ -96,7 +97,7 @@ test('T16: pagamento DEPOIS da âncora e antes do vencimento: sai na data do pag
   assert.equal(IP.record(t.db, { cardId: s.card, month: '2026-12', amount: 300, date: '2026-12-05', sourceType: 'manual', sourceRef: 'manual:t16' }).created, false, 'idempotente pela referência');
 });
 
-test('marca legada "paga" + parcial registrado: quitada sem dupla contagem; Desfazer a baixa do extrato reverte o pagamento', () => {
+test('marca legada "paga" + parcial registrado: quitada sem dupla contagem; Desfazer a baixa do extrato desvincula a fonte (T11)', () => {
   const { t, s } = setup([pix('20261202', 300)]);
   Recon.confirm(t.db, items(t, 'parcial')[0].id, TODAY);
   Cash.mark(t.db, s.fatura, { action: 'paid', paid_date: '2026-12-08' }, TODAY);
@@ -106,7 +107,8 @@ test('marca legada "paga" + parcial registrado: quitada sem dupla contagem; Desf
   const { t: t2, s: s2 } = setup([pix('20261202', 1000)]);
   assert.equal(one(t2.db, "SELECT COUNT(*) n FROM invoice_payments WHERE status='aplicado'").n, 1);
   Cash.mark(t2.db, s2.fatura, { action: 'clear' }, TODAY);
-  assert.equal(one(t2.db, 'SELECT status FROM invoice_payments').status, 'revertido');
+  assert.equal(one(t2.db, 'SELECT status FROM invoice_payments').status, 'sugerido', 'T11: única fonte desvinculada -> revisão (não conta), nunca apagado');
+  assert.equal(one(t2.db, "SELECT COUNT(*) n FROM invoice_payments WHERE status='aplicado'").n, 0);
   t2.write('ext2.ofx', bank({ bal: '5000.00', dtasof: '20261203', rows: [pix('20261202', 1000)] })); t2.sync();
   assert.equal(one(t2.db, "SELECT COUNT(*) n FROM invoice_payments WHERE status='aplicado'").n, 0, 'lápide: a reimportação não reaplica');
 });

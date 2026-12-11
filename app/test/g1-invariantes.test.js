@@ -86,8 +86,9 @@ test('F07: fatura do mês anterior paga neste mês reduz SÓ a fatura certa (a d
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
 // T11: a MESMA operação vista no extrato do banco e na fatura do cartão (duas referências em invoice_payment_refs).
-// Decisão (explícita): "Desfazer" é decisão do usuário sobre a OPERAÇÃO, não sobre uma fonte. Reverter por qualquer das referências reverte o pagamento lógico inteiro
-// (restante volta ao bruto), mas NENHUMA referência é apagada (histórico e evidência das duas fontes ficam) e reimportar qualquer fonte não recria nem soma de novo.
+// Decisão do dono (T11, supera a antiga "reverte a operação inteira por qualquer referência"): "Desfazer" na central/pela referência = DESVINCULAR uma FONTE. O pagamento lógico segue
+// aplicado enquanto restar outra fonte válida; ao desvincular a última, vai para revisão (sugerido), nunca revertido em silêncio. "Desfazer pagamento" (undo + prévia + confirmação,
+// t11-fontes-pagamento.test.js) é a ação financeira. NENHUMA referência é apagada e reimportar qualquer fonte não recria nem soma de novo.
 const VISA = '5522000000001111';
 const cartaoOfx = (rows, bal) => OFX(VISA, '20261228', rows.map(([d, a, m]) => [d, Number(a).toFixed(2), m])).replace('<BALAMT>-1.00', `<BALAMT>${bal}`);
 function dual() {
@@ -106,30 +107,34 @@ function dual() {
 const refsOf = (t) => all(t.db, 'SELECT source_type FROM invoice_payment_refs ORDER BY source_type').map((r) => r.source_type);
 const cnt = (t, w) => one(t.db, `SELECT COUNT(*) n FROM invoice_payments WHERE ${w}`).n;
 
-test('T11-a: desfazer a baixa do EXTRATO de um pagamento visto em 2 fontes: pagamento lógico revertido, as 2 referências preservadas, reimportar (banco e cartão) não recria nem soma 2x', () => {
+test('T11-a: desfazer a baixa do EXTRATO (central) de um pagamento em 2 fontes desvincula SÓ o extrato: pagamento segue aplicado pela fatura do cartão; as 2 referências ficam gravadas; reimportar não religa nem duplica', () => {
   const { t, s, it, BANK, CARD } = dual();
   assert.deepEqual(refsOf(t), ['extrato', 'fatura_ofx']); assert.equal(cnt(t, "status='aplicado'"), 1);
   assert.equal(card(t, s).payment.applied, 300);
   assert.equal(Recon.undo(t.db, it.id, TODAY).ok, true);
-  assert.equal(cnt(t, "status='aplicado'"), 0); assert.equal(cnt(t, "status='revertido'"), 1); assert.equal(cnt(t, '1=1'), 1, 'histórico: o registro continua');
+  assert.equal(cnt(t, "status='aplicado'"), 1, 'ainda há uma fonte válida (fatura do cartão): o pagamento continua'); assert.equal(cnt(t, '1=1'), 1, 'histórico: o registro continua');
   assert.deepEqual(refsOf(t), ['extrato', 'fatura_ofx'], 'a evidência das duas fontes não é apagada');
-  agree(t, s, { gross: 1000, applied: 0, remaining: 1000 });
+  assert.equal(cnt(t, 'EXISTS (SELECT 1 FROM invoice_payment_refs r WHERE r.payment_id=invoice_payments.id AND r.unlinked_at IS NOT NULL)'), 1, 'extrato marcado como desvinculado');
+  agree(t, s, { gross: 1000, applied: 300, remaining: 700 });
   t.write('ext-copia.ofx', BANK()); t.write('OUROCARD_VISA-Jan_27-copia.ofx', CARD()); t.sync(); t.sync();
-  assert.equal(cnt(t, "status='aplicado'"), 0, 'reimportar não ressuscita o pagamento desfeito'); assert.equal(cnt(t, '1=1'), 1, 'nem cria outro'); assert.deepEqual(refsOf(t), ['extrato', 'fatura_ofx']);
-  agree(t, s, { gross: 1000, applied: 0, remaining: 1000 });
+  assert.equal(cnt(t, "status='aplicado'"), 1); assert.equal(cnt(t, '1=1'), 1, 'nem cria outro'); assert.deepEqual(refsOf(t), ['extrato', 'fatura_ofx']);
+  agree(t, s, { gross: 1000, applied: 300, remaining: 700 });
 });
 
-test('T11-b: desfazer pela referência da FATURA DO CARTÃO reverte a operação inteira e preserva a evidência do extrato; nova decisão do usuário reativa o MESMO registro (sem pagamento duplo)', () => {
+test('T11-b: desvincular a fonte do CARTÃO e depois a do EXTRATO (a última) leva o pagamento à revisão (sugerido/sem_fonte), sem reverter; nada se apaga; só decisão explícita o volta a contar', () => {
   const { t, s } = dual();
   const cardRef = one(t.db, "SELECT source_ref FROM invoice_payment_refs WHERE source_type='fatura_ofx'").source_ref;
-  assert.ok(IP.reverseRef(t.db, 'fatura_ofx', cardRef, 'desfeito pela fatura do cartão').ok);
-  const p = one(t.db, 'SELECT * FROM invoice_payments'); assert.equal(p.status, 'revertido'); assert.equal(p.reverse_reason, 'desfeito pela fatura do cartão'); assert.ok(p.reversed_at);
+  const first = IP.reverseRef(t.db, 'fatura_ofx', cardRef, 'desvinculado'); assert.ok(first.ok); assert.equal(first.review, false);
+  assert.equal(cnt(t, "status='aplicado'"), 1); agree(t, s, { gross: 1000, applied: 300, remaining: 700 });
+  const extRef = one(t.db, "SELECT source_ref FROM invoice_payment_refs WHERE source_type='extrato'").source_ref;
+  const last = IP.reverseRef(t.db, 'extrato', extRef, 'desvinculado'); assert.ok(last.ok); assert.equal(last.review, true);
+  const p = one(t.db, 'SELECT * FROM invoice_payments'); assert.equal(p.status, 'sugerido'); assert.equal(p.review_reason, 'sem_fonte'); assert.equal(p.reverse_reason, null, 'não foi revertido');
   assert.deepEqual(refsOf(t), ['extrato', 'fatura_ofx']);
   agree(t, s, { gross: 1000, applied: 0, remaining: 1000 });
-  // o extrato ainda existe e o usuário vincula de novo: reativa o mesmo registro; nunca 2 aplicados
-  const extRef = one(t.db, "SELECT source_ref FROM invoice_payment_refs WHERE source_type='extrato'").source_ref;
-  const r = IP.record(t.db, { cardId: s.card, month: '2026-12', amount: 300, date: '2026-12-02', sourceType: 'extrato', sourceRef: extRef, reactivate: true });
-  assert.equal(r.reactivated, true); assert.equal(cnt(t, '1=1'), 1); assert.equal(cnt(t, "status='aplicado'"), 1);
-  agree(t, s, { gross: 1000, applied: 300, remaining: 700 });
-  t.sync(); assert.equal(cnt(t, "status='aplicado'"), 1); assert.equal(cnt(t, '1=1'), 1, 'sincronizar de novo não duplica');
+  t.sync(); t.sync(); assert.equal(cnt(t, "status='sugerido'"), 1); assert.equal(cnt(t, '1=1'), 1, 'sincronizar não reaplica nem duplica');
+  assert.equal(IP.reverseRef(t.db, 'extrato', extRef, 'de novo'), null, 'fonte já desvinculada: nada a fazer');
+  // decisão EXPLÍCITA do usuário: confirmar com ciência volta a contar (mesmo registro, nunca 2 aplicados)
+  assert.equal(IP.allocate(t.db, p.id, { cardId: s.card, month: '2026-12' }).status, 409, 'sem ciência explícita não confirma');
+  assert.equal(IP.allocate(t.db, p.id, { cardId: s.card, month: '2026-12', acknowledge: true }).ok, true);
+  assert.equal(cnt(t, "status='aplicado'"), 1); assert.equal(cnt(t, '1=1'), 1); agree(t, s, { gross: 1000, applied: 300, remaining: 700 });
 });

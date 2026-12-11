@@ -439,9 +439,18 @@ function createApp({ dbPath, inboxDir, port, env = {}, testAllowed = false, sync
       const r = IP.record(db, { cardId: +b.card_id, month: b.month, amount, date: b.date, sourceType: 'manual', sourceRef: 'manual:' + crypto.randomUUID(), status: 'aplicado', note: String(b.note || '').slice(0, 200), evidence: ['informado pelo usuário'] });
       return r.error ? json(res, r.status || 400, { error: r.error }) : json(res, 200, { ok: true, payment: r.payment, cashflow: CF.compute(db, { today: Loans.todayISO() }) });
     }
-    if ((m = p.match(/^\/api\/invoice-payments\/(\d+)\/(reverse|allocate)$/)) && M === 'POST') {
+    // T11: um pagamento visto em várias fontes é UM pagamento. Desvincular uma fonte (refs/:refId/unlink) não desfaz o pagamento; desfazer o pagamento (undo) exige confirm:true e tem prévia sem escrita.
+    if ((m = p.match(/^\/api\/invoice-payments\/(\d+)\/undo-preview$/)) && M === 'GET') {
+      const r = IP.previewUndo(db, +m[1]); return r.error ? json(res, r.status || 400, { error: r.error }) : json(res, 200, { ok: true, preview: r });
+    }
+    if ((m = p.match(/^\/api\/invoice-payments\/(\d+)\/refs\/(\d+)\/unlink$/)) && M === 'POST') {
+      const b = await readJson(req); const r = IP.unlinkRef(db, +m[1], +m[2], String(b.reason || 'evidência desvinculada pelo usuário'));
+      return r.error ? json(res, r.status || 400, { error: r.error }) : json(res, 200, { ok: true, unlinked: r.unlinked, review: !!r.review, payment: r.payment, cashflow: CF.compute(db, { today: Loans.todayISO() }) });
+    }
+    if ((m = p.match(/^\/api\/invoice-payments\/(\d+)\/(reverse|allocate|undo|reactivate)$/)) && M === 'POST') {
       const b = await readJson(req); const id = +m[1];
-      const r = m[2] === 'reverse' ? IP.reverse(db, id, String(b.reason || 'desfeito pelo usuário')) : IP.allocate(db, id, { cardId: b.card_id, month: b.month });
+      if ((m[2] === 'undo' || m[2] === 'reactivate') && b.confirm !== true) return json(res, 400, { error: 'Confirmação obrigatória (confirm: true). Consulte antes a prévia em undo-preview.' });
+      const r = m[2] === 'reverse' || m[2] === 'undo' ? IP.reverse(db, id, String(b.reason || 'desfeito pelo usuário')) : m[2] === 'reactivate' ? IP.reactivate(db, id) : IP.allocate(db, id, { cardId: b.card_id, month: b.month, acknowledge: b.acknowledge === true });
       return r.error ? json(res, r.status || 400, { error: r.error }) : json(res, 200, { ok: true, payment: r.payment, cashflow: CF.compute(db, { today: Loans.todayISO() }) });
     }
     if (p === '/api/reconcile/holder' && M === 'PUT') { const r = Recon.setHolder(db, (await readJson(req)).name); return r.error ? json(res, r.status || 400, { error: r.error }) : json(res, 200, r); }

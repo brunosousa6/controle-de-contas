@@ -87,6 +87,8 @@ async function removeGroup(g) {
 // Compras e créditos vêm dos lançamentos importados; pagamentos e restante são calculados pelo app (restante = obrigação − pagamentos aplicados). O gasto do mês não muda com pagamento.
 const PAY_ORIGIN = { extrato: 'extrato da conta', fatura_pdf: 'fatura (PDF)', fatura_ofx: 'fatura (OFX)', fatura_csv: 'fatura (CSV)', manual: 'informado por você' };
 const PAY_STATE = { aplicado: ['good', 'aplicado'], sugerido: ['warn', 'sugestão'], nao_alocado: ['warn', 'não alocado'], revertido: ['', 'desfeito'] };
+// T11: um pagamento visto em várias fontes é UM pagamento. "Desvincular" tira só a confirmação de uma fonte; "Desfazer pagamento" é a ação financeira (prévia + confirmação).
+const reviewLabel = (r) => (String(r || '').startsWith('divergente') ? 'fontes divergentes: confira' : r === 'sem_fonte' ? 'sem fonte válida: confirme ou desfaça' : 'em revisão');
 export function payStatusBadges(m) {
   const p = m && m.payment; if (!p || m.invoiceStatus === 'sem-dados') return '';
   const items = p.items || []; const out = [];
@@ -106,27 +108,68 @@ export function payBreakdownHTML(m) {
     <div><div class="k">Saldo restante</div><div class="v num">${money(p.residual || 0)}</div></div></div>
     <p class="muted" style="margin:4px 0 0;font-size:12px">Compras e créditos: somados dos lançamentos importados. Pagamentos e saldo restante: calculado pelo app.</p>`;
 }
+function paySourcesHTML(i) {
+  const refs = i.refs || []; if (!refs.length) return '';
+  return `<ul class="pay-sources" style="margin:4px 0 0;padding-left:18px;font-size:13px">${refs.map((r) => {
+    const label = PAY_ORIGIN[r.source_type] || r.source_type;
+    return `<li><span${r.valid ? '' : ' style="opacity:.6;text-decoration:line-through"'}>${esc(label)}</span>${r.valid ? '' : ` <span class="badge">desvinculada${r.unlinkedAt ? ` em ${esc(fdate(String(r.unlinkedAt).slice(0, 10)))}` : ''}</span>`}`
+      + `${r.valid && r.source_type !== 'manual' && i.status !== 'revertido' ? ` <button class="btn sm" type="button" data-pay-unlink="${esc(i.id)}" data-ref="${esc(r.id)}" title="Remove só a confirmação desta fonte; o pagamento continua se houver outra fonte válida.">Desvincular</button>` : ''}</li>`; }).join('')}</ul>`;
+}
 function payItemsHTML(items) {
   if (!items.length) return '<p class="muted">Nenhum pagamento registrado nesta fatura.</p>';
-  return `<ul class="rule-list">${items.map((i) => { const st = PAY_STATE[i.status] || ['', i.status];
-    return `<li${i.status === 'revertido' ? ' style="opacity:.6"' : ''}><span><b>${esc(fdate(i.date))}</b> · <span class="num">${esc(money(i.amount))}</span> · ${esc(PAY_ORIGIN[i.origin] || i.origin || 'origem desconhecida')} <span class="badge ${st[0]}">${esc(st[1])}</span>${i.note ? ` <small class="muted">${esc(i.note)}</small>` : ''}${i.status === 'revertido' && i.reversedAt ? ` <small class="muted">desfeito em ${esc(fdate(String(i.reversedAt).slice(0, 10)))}</small>` : ''}</span>
-      <span class="actions">${i.status === 'aplicado' ? `<button class="btn sm" type="button" data-pay-undo="${esc(i.id)}">Desfazer</button>` : ''}${i.status === 'sugerido' ? `<button class="btn sm primary" type="button" data-pay-alloc="${esc(i.id)}">Confirmar nesta fatura</button>` : ''}</span></li>`; }).join('')}</ul>`;
+  return `<ul class="rule-list">${items.map((i) => { const st = i.reviewReason ? ['warn', 'em revisão'] : (PAY_STATE[i.status] || ['', i.status]);
+    const merged = i.status === 'revertido' && String(i.reverseReason || '').startsWith('mesma operação');
+    return `<li${i.status === 'revertido' ? ' style="opacity:.6"' : ''}><span><b>${esc(fdate(i.date))}</b> · <span class="num">${esc(money(i.amount))}</span> · ${esc(PAY_ORIGIN[i.origin] || i.origin || 'origem desconhecida')} <span class="badge ${st[0]}">${esc(st[1])}</span>${i.note ? ` <small class="muted">${esc(i.note)}</small>` : ''}${i.reviewReason ? ` <small class="muted">${esc(reviewLabel(i.reviewReason))}</small>` : ''}${i.status === 'revertido' && i.reversedAt ? ` <small class="muted">desfeito em ${esc(fdate(String(i.reversedAt).slice(0, 10)))}</small>` : ''}${paySourcesHTML(i)}</span>
+      <span class="actions">${i.status === 'aplicado' ? `<button class="btn sm" type="button" data-pay-undo="${esc(i.id)}">Desfazer pagamento</button>` : ''}${i.status === 'sugerido' ? `<button class="btn sm primary" type="button" data-pay-alloc="${esc(i.id)}"${i.reviewReason ? ' data-ack="1"' : ''}>Confirmar nesta fatura</button>` : ''}${i.status === 'revertido' && !merged ? `<button class="btn sm" type="button" data-pay-react="${esc(i.id)}">Reativar</button>` : ''}</span></li>`; }).join('')}</ul>`;
+}
+// Prévia do "Desfazer pagamento": fatura antes/depois e efeito no fluxo (centavos vindos da API).
+const cents = (c) => money((c || 0) / 100);
+function undoPreviewHTML(pv) {
+  if (!pv.impact) return `<p>${esc(pv.message || '')}</p>`;
+  const b = pv.invoice.before; const a = pv.invoice.after; const row = (k, x, y) => `<tr><th scope="row" style="text-align:left">${k}</th><td class="num">${esc(cents(x))}</td><td class="num">${esc(cents(y))}</td></tr>`;
+  const ev = pv.cashflow;
+  return `<table class="tbl" style="width:100%"><thead><tr><th></th><th scope="col">Antes</th><th scope="col">Depois</th></tr></thead><tbody>${row('Valor da fatura', b.grossCents, a.grossCents)}${row('Pagamentos aplicados', b.appliedCents, a.appliedCents)}${row('Saldo restante', b.remainingCents, a.remainingCents)}${row('Excesso a conferir', b.excessCents, a.excessCents)}</tbody></table>
+    <p style="margin:8px 0 0"><b>Fluxo de caixa:</b> a saída de ${esc(cents(-ev.removedEvent.amountCents))} em ${esc(fdate(ev.removedEvent.date))} deixa de existir${ev.removedEvent.accountId ? ` (conta nº ${esc(ev.removedEvent.accountId)})` : ''}; o vencimento${ev.invoiceEvent.date ? ` de ${esc(fdate(ev.invoiceEvent.date))}` : ''} passa de ${esc(cents(-ev.invoiceEvent.beforeCents))} para ${esc(cents(-ev.invoiceEvent.afterCents))}.</p>
+    <p class="muted" style="margin:6px 0 0">${pv.refs.filter((r) => r.valid).length} fonte(s) ficam no histórico. ${esc(pv.tombstone)}</p>`;
 }
 function paymentSection(m, cardId, month) {
   return `<section class="card" aria-labelledby="h-pay"><h3 id="h-pay">Pagamentos da fatura de ${esc(mlong(month))}</h3>
     <div style="margin:6px 0">${payStatusBadges(m)}</div>${payBreakdownHTML(m)}
-    <div style="margin-top:12px">${payItemsHTML((m.payment && m.payment.items) || [])}</div>
+    <div id="payItems" style="margin-top:12px">${payItemsHTML((m.payment && m.payment.items) || [])}</div>
     <form id="payForm" class="form" style="margin-top:12px"><label>Valor (R$)<input name="amount" required inputmode="decimal" placeholder="0,00"></label>
       <label>Data<input name="date" type="date" required value="${esc(today())}"></label>
       <label class="wide">Observação<input name="note" maxlength="200" placeholder="opcional"></label>
       <div class="wide"><button class="btn primary" type="submit">Registrar pagamento/adiantamento</button> <span class="err" role="alert" id="payErr"></span></div></form>
-    <p class="help">O pagamento reduz só o saldo restante; o gasto do mês não muda. Dá para desfazer sem apagar o histórico.</p></section>`;
+    <p class="help">O pagamento reduz só o saldo restante; o gasto do mês não muda. Cada pagamento pode ter várias fontes (extrato, fatura do cartão): Desvincular tira só a confirmação de uma fonte; Desfazer pagamento desfaz o pagamento (com prévia e confirmação) sem apagar o histórico.</p></section>`;
 }
 function wirePayments(v, cardId, month) {
-  const undo = async (id) => { await formModal({ title: 'Desfazer este pagamento?', intro: 'O pagamento fica no histórico como desfeito e o saldo restante da fatura volta a contá-lo.', body: '<div class="form"><label class="wide">Motivo (opcional)<input name="reason" maxlength="200"></label></div>', submitLabel: 'Desfazer pagamento', danger: true,
-    onSubmit: async (f) => { await api(`/api/invoice-payments/${id}/reverse`, { method: 'POST', body: { reason: val(f, 'reason') || 'desfeito pelo usuário' } }); } }) && (toast('Pagamento desfeito'), refresh(true)); };
-  $$('[data-pay-undo]', v).forEach((b) => b.addEventListener('click', () => undo(b.dataset.payUndo).catch(fail)));
-  $$('[data-pay-alloc]', v).forEach((b) => b.addEventListener('click', async () => { b.disabled = true; try { await api(`/api/invoice-payments/${b.dataset.payAlloc}/allocate`, { method: 'POST', body: { card_id: +cardId, month } }); toast('Pagamento confirmado nesta fatura'); refresh(true); } catch (e) { b.disabled = false; fail(e); } }));
+  const post = (id, act, body) => api(`/api/invoice-payments/${id}/${act}`, { method: 'POST', body });
+  const undo = async (id) => {
+    const pv = (await api(`/api/invoice-payments/${id}/undo-preview`)).preview;
+    const done = await formModal({ title: 'Desfazer este pagamento?', intro: 'Veja o que muda antes de confirmar. Nada é apagado: o pagamento fica no histórico como desfeito e reimportar o extrato ou a fatura não o reativa.',
+      body: `${undoPreviewHTML(pv)}<div class="form" style="margin-top:8px"><label class="wide">Motivo (opcional)<input name="reason" maxlength="200"></label></div>`, submitLabel: 'Desfazer pagamento', danger: true,
+      onSubmit: async (f) => { await post(id, 'undo', { confirm: true, reason: val(f, 'reason') || 'desfeito pelo usuário' }); } });
+    if (done) { toast('Pagamento desfeito'); refresh(true); }
+  };
+  const wire = (root) => {
+    $$('[data-pay-undo]', root).forEach((b) => b.addEventListener('click', () => undo(b.dataset.payUndo).catch(fail)));
+    $$('[data-pay-unlink]', root).forEach((b) => b.addEventListener('click', async () => {
+      const ok = await confirmModal({ title: 'Desvincular esta fonte?', message: 'Só a confirmação desta fonte é removida e fica no histórico. O pagamento continua aplicado se houver outra fonte válida; se esta for a última, ele vai para revisão e deixa de contar até você decidir.', confirmLabel: 'Desvincular', danger: true });
+      if (!ok) return; b.disabled = true;
+      try { const r = await post(b.dataset.payUnlink, `refs/${b.dataset.ref}/unlink`, {}); toast(r.review ? 'Fonte desvinculada: pagamento em revisão' : 'Fonte desvinculada'); refresh(true); } catch (e) { b.disabled = false; fail(e); }
+    }));
+    $$('[data-pay-react]', root).forEach((b) => b.addEventListener('click', async () => {
+      const ok = await confirmModal({ title: 'Reativar este pagamento?', message: 'O pagamento volta a abater o saldo restante da fatura.', confirmLabel: 'Reativar' }); if (!ok) return;
+      b.disabled = true; try { await post(b.dataset.payReact, 'reactivate', { confirm: true }); toast('Pagamento reativado'); refresh(true); } catch (e) { b.disabled = false; fail(e); }
+    }));
+    $$('[data-pay-alloc]', root).forEach((b) => b.addEventListener('click', async () => { b.disabled = true; try { await post(b.dataset.payAlloc, 'allocate', { card_id: +cardId, month, acknowledge: b.dataset.ack === '1' }); toast('Pagamento confirmado nesta fatura'); refresh(true); } catch (e) { b.disabled = false; fail(e); } }));
+  };
+  wire(v);
+  // o resumo só traz o tipo das fontes; a lista completa (com cada fonte e se está válida) troca a lista simples e religa os botões
+  const box = $('#payItems', v);
+  if (box) api(`/api/invoice-payments?card_id=${encodeURIComponent(cardId)}&month=${encodeURIComponent(month)}`).then((r) => {
+    if (!r || !Array.isArray(r.items) || !box.isConnected) return; box.innerHTML = payItemsHTML(r.items); wire(box);
+  }).catch(() => {});
   const form = $('#payForm', v); if (!form) return;
   form.addEventListener('submit', async (e) => {
     e.preventDefault(); const f = new FormData(form); const err = $('#payErr', v); err.textContent = '';
