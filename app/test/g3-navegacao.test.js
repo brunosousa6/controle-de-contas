@@ -1,5 +1,5 @@
 'use strict';
-// G3/T31 + T30 (menu): as 14 rotas existem, cada uma em exatamente um dos 4 grupos, na ordem pedida; marcação semântica e foco.
+// G3/T31 + T30 (menu): as 15 rotas existem, cada uma em exatamente um dos 4 grupos, na ordem pedida; marcação semântica e foco.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -10,16 +10,16 @@ const js = read('app.js'); const css = read('style.css'); const html = read('ind
 
 const pages = [...js.matchAll(/\{ id: '(\w+)', g: '(\w+)', label: '([^']+)'/g)].map((m) => ({ id: m[1], g: m[2], label: m[3] }));
 const groups = [...js.matchAll(/\{ id: '(\w+)', label: '([^']+)' \},\r?\n/g)].map((m) => ({ id: m[1], label: m[2] }));
-const ROUTES = ['visao', 'saldo', 'alertas', 'cartoes', 'emprestimos', 'lancamentos', 'parcelas', 'assinaturas', 'previsoes', 'categorias', 'receitas', 'conciliacao', 'importar', 'conta'];
+const ROUTES = ['visao', 'saldo', 'alertas', 'cartoes', 'emprestimos', 'movimentos', 'lancamentos', 'parcelas', 'assinaturas', 'previsoes', 'categorias', 'receitas', 'conciliacao', 'importar', 'conta'];
 const EXPECTED = {
   'Início': ['Visão geral', 'Saldo em conta', 'Alertas'],
-  'Movimentações': ['Lançamentos', 'Cartões', 'Parcelas', 'Empréstimos', 'Conciliação', 'Importar'],
+  'Movimentações': ['Lançamentos', 'Cartões', 'Parcelas', 'Empréstimos', 'Movimentos bancários', 'Conciliação', 'Importar'],
   'Planejamento': ['Assinaturas', 'Previsões', 'Receitas'],
   'Configurações': ['Categorias', 'Minha conta'],
 };
 
-test('G3 as 14 rotas continuam existindo, sem duplicata', () => {
-  assert.equal(pages.length, 14);
+test('G3 as 15 rotas continuam existindo, sem duplicata', () => {
+  assert.equal(pages.length, 15);
   assert.deepEqual([...pages.map((p) => p.id)].sort(), [...ROUTES].sort());
 });
 test('G3 4 grupos na ordem Início, Movimentações, Planejamento, Configurações; cada página em exatamente um', () => {

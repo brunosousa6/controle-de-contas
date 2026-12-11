@@ -1,4 +1,4 @@
-// QA de navegador (gate G3): sobe a instância SINTÉTICA, entra pelo formulário real e percorre as 14 rotas em 4 viewports x 2 temas.
+// QA de navegador (gate G3): sobe a instância SINTÉTICA, entra pelo formulário real e percorre as 15 rotas em 4 viewports x 2 temas.
 // Usa o Chrome INSTALADO (channel 'chrome'); nunca baixa navegador; nunca toca a porta 3000 nem o banco real.
 // Saída (fora do repositório): %TEMP%/controle-contas-e2e/ -> PNGs, report.json, report.md. Uso: npm run e2e  (cd app)
 'use strict';
@@ -15,7 +15,7 @@ const THEMES = ['light', 'dark'];
 const ROUTES = [ // ordem do menu; label = título (#title) esperado; g = seção
   { id: 'visao', label: 'Visão geral', g: 'Início' }, { id: 'saldo', label: 'Saldo em conta', g: 'Início' }, { id: 'alertas', label: 'Alertas', g: 'Início' },
   { id: 'lancamentos', label: 'Lançamentos', g: 'Movimentações' }, { id: 'cartoes', label: 'Cartões', g: 'Movimentações' }, { id: 'parcelas', label: 'Parcelas', g: 'Movimentações' },
-  { id: 'emprestimos', label: 'Empréstimos', g: 'Movimentações' }, { id: 'conciliacao', label: 'Conciliação', g: 'Movimentações' }, { id: 'importar', label: 'Importar', g: 'Movimentações' },
+  { id: 'emprestimos', label: 'Empréstimos', g: 'Movimentações' }, { id: 'movimentos', label: 'Movimentos bancários', g: 'Movimentações' }, { id: 'conciliacao', label: 'Conciliação', g: 'Movimentações' }, { id: 'importar', label: 'Importar', g: 'Movimentações' },
   { id: 'assinaturas', label: 'Assinaturas', g: 'Planejamento' }, { id: 'previsoes', label: 'Previsões', g: 'Planejamento' }, { id: 'receitas', label: 'Receitas', g: 'Planejamento' },
   { id: 'categorias', label: 'Categorias', g: 'Configurações' }, { id: 'conta', label: 'Minha conta', g: 'Configurações' },
 ];
@@ -107,7 +107,7 @@ async function navTests(page, log, vp, theme) {
     for (const g of groups) assert(JSON.stringify(g.links) === JSON.stringify(ROUTES.filter((r) => r.g === g.h).map((r) => '#/' + r.id)), `links da seção ${g.h}: ${g.links.join(',')}`);
   });
 
-  await t('clicar-14-links-do-menu', async () => {
+  await t('clicar-15-links-do-menu', async () => {
     const bad = [];
     for (const r of ROUTES) {
       await openMenuIfMobile(page, vp);

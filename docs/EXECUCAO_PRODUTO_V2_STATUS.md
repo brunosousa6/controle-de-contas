@@ -7,7 +7,7 @@ O status geral continua em `docs/EVOLUCAO_STATUS.md`. Este arquivo nunca contém
 ## Retomada (ler só isto)
 
 - Último gate: G1 CONCLUÍDO COM RESSALVA (231 aprovados + 1 pendente `todo`; não 232 aprovados). NÃO homologado com dados reais
-- Tarefa ativa: T23, T30/T31 e T11 (fontes) concluídos; T24, T25 e T11/mesclar concluídos; próximo G2/T26 (UI de movimentos bancários) e botão Mesclar na tela Cartões
+- Tarefa ativa: T23, T30/T31 e T11 (fontes) concluídos; T24, T25 e T11/mesclar concluídos; T26 feito; próximo: e2e com movimentos sintéticos (tabela, correção, desfazer, Mesclar), depois G4
 - Evidência geral: `npm run test:public` 292 aprovados + 1 todo, 0 falhas; privacy-check ok
 - Decisões do usuário (11/12/2026): (1) pagamento com duas fontes continua válido enquanto houver uma evidência independente; separar "desvincular evidência" de "desfazer pagamento" (com confirmação e prévia); fontes divergentes vão para revisão; pagamento desfeito não volta por reimportação. (2) push da branch autorizado (sem merge, sem force). (3) `playwright-core` com o Chrome instalado autorizado; QA visual antecipado para o G3 (1440/1920/360/390, claro/escuro)
 - Próximo bloqueio conhecido: homologação com cópia da base real (precisa de autorização do dono)
@@ -37,9 +37,10 @@ O status geral continua em `docs/EVOLUCAO_STATUS.md`. Este arquivo nunca contém
 | G1 | T11 (revisão) fontes do pagamento: desvincular x desfazer | PASSOU | decisão do dono de 11/12/2026 | 89a3a80 |
 | G2 | T23 classificação dos movimentos bancários (sem alterar totais) | PASSOU | commit de implementação | 08b1e95 |
 | G3 | T30 mobile sem rolagem horizontal, alvos de toque >= 24px | PASSOU | e2e 0 falhas | 2c165b2 |
-| G2 | T24 cobertura | PASSOU | `test/g2-cobertura.test.js` 6/6 | — |
-| G2 | T25 API de movimentos | PASSOU | `test/g2-movimentos-api.test.js` 7/7 | — |
-| G1 | T11 mesclar | PASSOU | `test/t11-mesclar.test.js` 3/3 | — |
+| G2 | T24 cobertura | PASSOU | `test/g2-cobertura.test.js` 6/6 | 1888438 |
+| G2 | T25 API de movimentos | PASSOU | `test/g2-movimentos-api.test.js` 7/7 | 1888438 |
+| G1 | T11 mesclar | PASSOU | `test/t11-mesclar.test.js` 3/3 | 1888438 |
+| G2 | T26 UI de movimentos bancários + Mesclar em Cartões | PASSOU (ressalva) | rota `#/movimentos` no grupo Movimentações; `test/g2-movimentos-ui.test.js` 7/7; e2e 120/120 páginas e 56/56 navegação; públicos 299 + 1 todo. Ressalva: e2e só com instância sem movimentos (tabela, correção, desfazer e Mesclar não exercitados no navegador) | ver commit G2/T26 |
 | G0 | T03 capturas das 14 páginas (1440x900 e 390x844) | PARCIAL | Desktop: 14/14 rotas capturadas na instância sintética via Claude in Chrome (viewport real 1536x791 por causa da escala do Windows; capturas só locais, fora do Git). Console: 0 erros do app (só de extensão do navegador). Rede: 72 chamadas `/api` em 14 navegações; `summary`, `cards`, `cashflow` e `insights` são recarregados a cada troca de página (13–16 vezes; pior caso ~1,7 s). Mobile 390x844: BLOQUEADO no Chrome (a janela maximizada não redimensiona); fica para o Playwright do G6 (T60) | — |
 
 ## Ressalva do G1: teste pendente `F-fontes 3a-limite`

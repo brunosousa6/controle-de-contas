@@ -6,7 +6,7 @@ import { ranked } from './js/pages/alerts.js';
 import { snapshot, flip, finalizeAll, transition, reduced } from './js/motion.js';
 import { wire as wireDrill, sync as syncDrill, close as closeDrill } from './js/detail.js';
 
-// Menu em 4 grupos (g = grupo). A ordem aqui é a ordem no menu; todas as 14 rotas #/<id> continuam as mesmas.
+// Menu em 4 grupos (g = grupo). A ordem aqui é a ordem no menu; todas as 15 rotas #/<id> continuam as mesmas.
 const GROUPS = [
   { id: 'inicio', label: 'Início' },
   { id: 'movimentacoes', label: 'Movimentações' },
@@ -21,6 +21,7 @@ const PAGES = [
   { id: 'cartoes', g: 'movimentacoes', label: 'Cartões', ic: 'card', month: true, card: false, mod: () => import('./js/pages/cards.js') },
   { id: 'parcelas', g: 'movimentacoes', label: 'Parcelas', ic: 'calendar', month: true, card: true, mod: () => import('./js/pages/inst.js') },
   { id: 'emprestimos', g: 'movimentacoes', label: 'Empréstimos', ic: 'bank', month: false, card: false, mod: () => import('./js/pages/loans.js') },
+  { id: 'movimentos', g: 'movimentacoes', label: 'Movimentos bancários', ic: 'archive', month: false, card: false, mod: () => import('./js/pages/movimentos.js') },
   { id: 'conciliacao', g: 'movimentacoes', label: 'Conciliação', ic: 'check', month: false, card: false, mod: () => import('./js/pages/conciliacao.js') },
   { id: 'importar', g: 'movimentacoes', label: 'Importar', ic: 'upload', month: false, card: false, mod: () => import('./js/pages/imports.js') },
   { id: 'assinaturas', g: 'planejamento', label: 'Assinaturas', ic: 'repeat', month: false, card: false, mod: () => import('./js/pages/subs.js') },

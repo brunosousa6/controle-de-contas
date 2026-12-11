@@ -120,7 +120,7 @@ function payItemsHTML(items) {
   return `<ul class="rule-list">${items.map((i) => { const st = i.reviewReason ? ['warn', 'em revisão'] : (PAY_STATE[i.status] || ['', i.status]);
     const merged = i.status === 'revertido' && String(i.reverseReason || '').startsWith('mesma operação');
     return `<li${i.status === 'revertido' ? ' style="opacity:.6"' : ''}><span><b>${esc(fdate(i.date))}</b> · <span class="num">${esc(money(i.amount))}</span> · ${esc(PAY_ORIGIN[i.origin] || i.origin || 'origem desconhecida')} <span class="badge ${st[0]}">${esc(st[1])}</span>${i.note ? ` <small class="muted">${esc(i.note)}</small>` : ''}${i.reviewReason ? ` <small class="muted">${esc(reviewLabel(i.reviewReason))}</small>` : ''}${i.status === 'revertido' && i.reversedAt ? ` <small class="muted">desfeito em ${esc(fdate(String(i.reversedAt).slice(0, 10)))}</small>` : ''}${paySourcesHTML(i)}</span>
-      <span class="actions">${i.status === 'aplicado' ? `<button class="btn sm" type="button" data-pay-undo="${esc(i.id)}">Desfazer pagamento</button>` : ''}${i.status === 'sugerido' ? `<button class="btn sm primary" type="button" data-pay-alloc="${esc(i.id)}"${i.reviewReason ? ' data-ack="1"' : ''}>Confirmar nesta fatura</button>` : ''}${i.status === 'revertido' && !merged ? `<button class="btn sm" type="button" data-pay-react="${esc(i.id)}">Reativar</button>` : ''}</span></li>`; }).join('')}</ul>`;
+      <span class="actions">${i.status === 'aplicado' ? `<button class="btn sm" type="button" data-pay-undo="${esc(i.id)}">Desfazer pagamento</button>` : ''}${i.status === 'sugerido' ? `<button class="btn sm primary" type="button" data-pay-alloc="${esc(i.id)}"${i.reviewReason ? ' data-ack="1"' : ''}>Confirmar nesta fatura</button>` : ''}${i.status === 'revertido' && !merged ? `<button class="btn sm" type="button" data-pay-react="${esc(i.id)}">Reativar</button>` : ''}${i.status !== 'revertido' && i.mergeCandidate && i.mergeCandidate.sameCard ? `<button class="btn sm" type="button" data-pay-merge="${esc(i.id)}" data-into="${esc(i.mergeCandidate.into)}" title="Parece a mesma operação do pagamento #${esc(i.mergeCandidate.into)}">Mesclar com #${esc(i.mergeCandidate.into)}</button>` : ''}</span></li>`; }).join('')}</ul>`;
 }
 // Prévia do "Desfazer pagamento": fatura antes/depois e efeito no fluxo (centavos vindos da API).
 const cents = (c) => money((c || 0) / 100);
@@ -151,7 +151,15 @@ function wirePayments(v, cardId, month) {
       onSubmit: async (f) => { await post(id, 'undo', { confirm: true, reason: val(f, 'reason') || 'desfeito pelo usuário' }); } });
     if (done) { toast('Pagamento desfeito'); refresh(true); }
   };
+  // Mesclar (T11): prévia em texto e confirmação in-page; o item fica desfeito (conta uma vez só) e as fontes passam para o destino.
+  const mergeInto = async (id, into, warn = '') => {
+    const done = await formModal({ title: `Mesclar o pagamento #${id} com #${into}?`, intro: `${warn ? esc(warn) + ' ' : ''}Use quando for a mesma operação vista em duas fontes: ela conta uma vez só. O pagamento #${id} fica desfeito (continua no histórico e não conta no saldo da fatura) e as fontes dele passam para o #${into}.`,
+      body: '<p class="muted">Se forem pagamentos diferentes, cancele: eles continuam separados.</p>', submitLabel: `Mesclar com #${into}`, danger: true,
+      onSubmit: async () => { await post(id, 'merge', { into: +into, confirm: true }); } });
+    if (done) toast(`Pagamento #${id} mesclado com #${into}`);
+  };
   const wire = (root) => {
+    $$('[data-pay-merge]', root).forEach((b) => b.addEventListener('click', async () => { try { await mergeInto(b.dataset.payMerge, b.dataset.into); refresh(true); } catch (e) { fail(e); } }));
     $$('[data-pay-undo]', root).forEach((b) => b.addEventListener('click', () => undo(b.dataset.payUndo).catch(fail)));
     $$('[data-pay-unlink]', root).forEach((b) => b.addEventListener('click', async () => {
       const ok = await confirmModal({ title: 'Desvincular esta fonte?', message: 'Só a confirmação desta fonte é removida e fica no histórico. O pagamento continua aplicado se houver outra fonte válida; se esta for a última, ele vai para revisão e deixa de contar até você decidir.', confirmLabel: 'Desvincular', danger: true });
@@ -162,7 +170,7 @@ function wirePayments(v, cardId, month) {
       const ok = await confirmModal({ title: 'Reativar este pagamento?', message: 'O pagamento volta a abater o saldo restante da fatura.', confirmLabel: 'Reativar' }); if (!ok) return;
       b.disabled = true; try { await post(b.dataset.payReact, 'reactivate', { confirm: true }); toast('Pagamento reativado'); refresh(true); } catch (e) { b.disabled = false; fail(e); }
     }));
-    $$('[data-pay-alloc]', root).forEach((b) => b.addEventListener('click', async () => { b.disabled = true; try { await post(b.dataset.payAlloc, 'allocate', { card_id: +cardId, month, acknowledge: b.dataset.ack === '1' }); toast('Pagamento confirmado nesta fatura'); refresh(true); } catch (e) { b.disabled = false; fail(e); } }));
+    $$('[data-pay-alloc]', root).forEach((b) => b.addEventListener('click', async () => { b.disabled = true; try { const r = await post(b.dataset.payAlloc, 'allocate', { card_id: +cardId, month, acknowledge: b.dataset.ack === '1' }); toast('Pagamento confirmado nesta fatura'); if (r.warning) { const mc = r.merge_candidate && r.merge_candidate.sameCard ? r.merge_candidate.into : null; if (mc) await mergeInto(b.dataset.payAlloc, mc, r.warning); else await confirmModal({ title: 'Atenção', message: esc(r.warning), confirmLabel: 'Entendi' }); } refresh(true); } catch (e) { b.disabled = false; fail(e); } }));
   };
   wire(v);
   // o resumo só traz o tipo das fontes; a lista completa (com cada fonte e se está válida) troca a lista simples e religa os botões
