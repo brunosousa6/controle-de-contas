@@ -27,7 +27,7 @@ async function loadBackup() {
   box.innerHTML = `<h3 id="h-bk">Backup e privacidade</h3>
   <p class="sub">Seus dados ficam só neste computador (o servidor atende apenas 127.0.0.1) e nada é enviado para a internet. Cada cópia é um arquivo do banco; proteja a pasta de cópias como protege o banco. Detalhes e recomendação de criptografia do disco (BitLocker): <b>docs/PRIVACIDADE_E_RECUPERACAO.md</b>.</p>
   ${b.pending ? `<div class="state" role="status"><p><b>Restauração agendada:</b> ${esc(b.pending.file)} será aplicada quando você fechar e abrir o aplicativo de novo (antes, o banco atual é copiado para segurança). <button class="btn sm" data-bk="cancel">Cancelar agendamento</button></p></div>` : ''}
-  <dl class="kv" style="display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;font-size:14px">
+  <dl class="kv bk-kv">
     <dt>Última cópia válida</dt><dd>${ok ? `${esc(when(ok.at))} · ${esc(KIND[ok.kind] || ok.kind)} · ${esc(ok.file)}` : 'Nenhuma cópia verificada ainda'}</dd>
     <dt>Resultado</dt><dd>${er ? `<span class="pill bad">Falhou</span> ${esc(when(er.at))}: ${esc(er.message)}` : ok ? '<span class="pill good">Cópia íntegra (integrity_check ok)</span>' : '—'}</dd>
     <dt>Pasta das cópias</dt><dd>${b.dir ? esc(b.dir) : 'indisponível'}</dd>

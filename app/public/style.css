@@ -117,7 +117,7 @@ nav a .count{margin-left:auto;font-size:11px;font-weight:700;background:#ef4444;
 .side-foot .btn:hover{background:rgba(255,255,255,.08);color:#fff}
 .main{padding:24px 32px 64px;min-width:0}
 .top{display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap;margin-bottom:20px}
-.top h2{font-size:26px;letter-spacing:-.02em}
+.top h1{font-size:26px;letter-spacing:-.02em}
 .ctrls{display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap}
 .ctrl{display:grid;gap:4px;font-size:12px;color:var(--text-3);font-weight:600}
 .ctrl .row{display:flex;gap:6px;align-items:center}
@@ -210,7 +210,7 @@ button.card.plain{display:flex;flex-direction:column;justify-content:flex-start;
 .alert li span:first-child{overflow-wrap:anywhere}
 /* Visão geral: alertas em linhas finas (sem gradiente nem borda grossa) */
 .slim-alerts h3{font-size:15px}
-.alert-rows{list-style:none;margin:8px 0 0;padding:0;display:grid}
+.alert-rows{list-style:none;margin:8px 0 0;padding:0;display:grid;grid-template-columns:minmax(0,1fr)}
 .alert-rows li+li{border-top:1px solid var(--line)}
 .alert-row{display:flex;align-items:center;gap:10px;width:100%;padding:9px 4px;background:none;border:0;font:inherit;color:inherit;text-align:left;cursor:pointer;border-radius:8px}
 .alert-row:hover{background:var(--surface-2)}
@@ -281,7 +281,7 @@ button.card.plain{display:flex;flex-direction:column;justify-content:flex-start;
 /* calendário de calor */
 .heat{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;max-width:760px}
 .heat .hd{font-size:11.5px;color:var(--text-3);text-align:center;font-weight:650;padding-bottom:2px}
-.hcell{aspect-ratio:2.1;min-height:32px;border-radius:9px;background:var(--surface-2);border:0;font:inherit;color:var(--text);display:grid;place-items:center;position:relative;padding:0;font-size:12px;cursor:pointer}
+.hcell{aspect-ratio:2.1;min-height:32px;min-width:0;border-radius:9px;background:var(--surface-2);border:0;font:inherit;color:var(--text);display:grid;place-items:center;position:relative;padding:0;font-size:12px;cursor:pointer}
 .hcell.e{background:transparent;border:1px dashed var(--line);cursor:default;color:var(--text-3)}
 .hcell .dn{position:absolute;left:5px;top:3px;font-size:10px;opacity:.75}
 .hcell .dv{font-size:11.5px;font-weight:700;margin-top:6px}
@@ -375,6 +375,8 @@ code{background:var(--surface-2);padding:1px 6px;border-radius:6px;font-size:13p
 .cc-ring{position:absolute;right:14px;bottom:14px;width:50px;height:50px}
 .cc-ring text{fill:currentColor;font-size:11px;font-weight:700}
 .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px}
+.kv.bk-kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 16px;font-size:14px}
+.kv.bk-kv dd{min-width:0;overflow-wrap:anywhere}
 .kv .k{font-size:12.5px;color:var(--text-3);font-weight:600}
 .kv .v{font-size:20px;font-weight:700;letter-spacing:-.01em}
 .crumb{display:flex;gap:8px;align-items:center;margin-bottom:12px}
@@ -478,7 +480,7 @@ dialog.drill[open]{display:block}
   .scrim.open{display:block;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:50}
   .menu-btn{display:inline-flex}
   .main{padding:14px 14px 48px}
-  .top h2{font-size:22px}
+  .top h1{font-size:22px}
   .top{align-items:center}
   .ctrls{width:100%}
   .ctrl,.ctrl select{width:100%}
@@ -510,6 +512,11 @@ dialog.drill[open]{display:block}
   dialog.drill{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0;margin:0}
   .dr{max-height:100dvh;height:100dvh;border-radius:0}
   .dr-total{font-size:28px}
+  /* celular: fatias de G3 (alvos de toque >= 24px, grade de calor sem sobreposição, lista de backup em coluna única) */
+  .hcell{aspect-ratio:auto}
+  .kv.bk-kv{grid-template-columns:minmax(0,1fr);gap:2px 0}.kv.bk-kv dd{margin:0 0 10px}
+  .row-between>a:not(.btn),a.badge,button.link{display:inline-flex;align-items:center;min-height:24px}
+  .chart .mk .hit{r:24px}
 }
 
 /* grupo de limite: parte fora dos seus cartões */

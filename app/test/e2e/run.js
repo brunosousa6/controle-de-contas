@@ -218,7 +218,7 @@ function md(rep, fails) {
   warn('Aviso: sobreposição de controles', 'overlap', (i) => `${i.a} x ${i.b} (${i.area}px2)`);
   warn('Aviso: alvos menores que 24x24 (mobile)', 'smallTargets', (i) => `${i.selector} ${i.w}x${i.h}`);
   const noH1 = rep.pages.filter((p) => p.checks && p.checks.heading && p.checks.heading.visibleH1 === 0).length;
-  L.push('', '## Aviso: estrutura de títulos', '', `- ${noH1}/${np} páginas sem <h1> visível (o título da página é <h2 id="title">; o menu também usa <h2>).`);
+  L.push('', '## Aviso: estrutura de títulos', '', `- ${noH1}/${np} páginas sem <h1> visível (título da página = #title; o menu usa <h2>).`);
   L.push('', '## Navegação', '');
   for (const n of rep.nav) L.push(`- ${n.ok ? 'ok  ' : 'FALHA'} ${n.viewport} ${n.theme} ${n.test}${n.error ? ' -> ' + n.error : ''}${n.note ? ' (' + n.note + ')' : ''}`);
   return L.join('\n') + '\n';
