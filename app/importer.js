@@ -381,7 +381,7 @@ function createImporter(db, inboxDir) {
       } catch (e) { out.push({ file: f, error: e.message }); }
     }
     rebuildOnMonthChange();
-    require('./dedupe').dedupeCrossFile(db); // mesma fatura em CSV e OFX: a cópia do 2º arquivo fica ignorada (reversível)
+    if (require('./dedupe').dedupeCrossFile(db).marked) rebuildInstallments(db, categorize); // mesma fatura em CSV e OFX: a cópia do 2º arquivo fica ignorada (reversível); parcelas são reprojetadas sem a cópia
     require('./invoicepay').syncCardPayments(db); // pagamentos vistos na fatura do cartão: 2ª referência do pagamento do banco ou sugestão (nunca conta sozinho)
     return out;
   }

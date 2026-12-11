@@ -75,7 +75,8 @@ function rebuildInstallments(db, categorize) {
   const nowM = Clock.nowMonth();
   const lastClosed = lastClosedByCard(db);
   const pendingPast = Carry.pendingPast(db, nowM); // mês passado, depois da âncora, sem fatura do cartão ainda: a parcela continua valendo
-  const real = db.prepare("SELECT * FROM tx WHERE projected=0 AND kind='despesa' AND inst_total>1 AND inst_n>=1 AND inst_n<=inst_total ORDER BY month, id").all();
+  // cópia marcada pela dedupe entre arquivos (mesma compra em CSV e OFX) não é outra parcela: sem isto a projeção sai em dobro
+  const real = db.prepare("SELECT * FROM tx WHERE projected=0 AND kind='despesa' AND inst_total>1 AND inst_n>=1 AND inst_n<=inst_total AND NOT (ignored=1 AND COALESCE(note,'') LIKE 'duplicata%') ORDER BY month, id").all();
   const keep = new Map(db.prepare('SELECT uid,category,cat_manual,ignored FROM tx WHERE projected=1').all().map((r) => [r.uid, r]));
   // marcas de projeções cujo uid mudou (formato antigo com c0/c1, ou loja genérica -> específica): cartão|total|origem|k#cópia, só se for único
   const altOf = (uid) => { const p = uid.split('|'); if (p[0] !== 'proj' || p.length !== 7) return null; const origin = /^c\d+$/.test(p[4]) ? p[5] : p[4]; return `${p[1]}|${p[3]}|${origin}|${p[6]}`; };
