@@ -12,16 +12,20 @@ const TYPES = ['pix_saida', 'pix_entrada', 'debito', 'tarifa', 'juros', 'credito
 const STATUSES = ['ativo', 'revisao', 'ignorado'];
 const DDL = `CREATE TABLE IF NOT EXISTS bank_movements(id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL, uid TEXT NOT NULL, date TEXT NOT NULL, amount_cents INTEGER NOT NULL, currency TEXT NOT NULL DEFAULT 'BRL',
   name TEXT NOT NULL DEFAULT '', memo TEXT NOT NULL DEFAULT '', movement_type TEXT NOT NULL DEFAULT 'outro' CHECK(movement_type IN (${TYPES.map((t) => `'${t}'`).join(',')})), category TEXT,
-  cat_manual INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'ativo' CHECK(status IN (${STATUSES.map((t) => `'${t}'`).join(',')})), link_kind TEXT, link_ref TEXT, first_seen_at TEXT, updated_at TEXT,
+  cat_manual INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'ativo' CHECK(status IN (${STATUSES.map((t) => `'${t}'`).join(',')})), link_kind TEXT, link_ref TEXT, first_seen_at TEXT, updated_at TEXT, auto_class INTEGER NOT NULL DEFAULT 0,
   UNIQUE(account_id, uid));
 CREATE TABLE IF NOT EXISTS bank_movement_sources(id INTEGER PRIMARY KEY, movement_id INTEGER NOT NULL, file TEXT NOT NULL, position INTEGER NOT NULL, import_at TEXT, UNIQUE(movement_id, file));
 CREATE INDEX IF NOT EXISTS ix_bm_account_date ON bank_movements(account_id, date); CREATE INDEX IF NOT EXISTS ix_bms_file ON bank_movement_sources(file);`;
 const NOW = "datetime('now','localtime')";
 
-function ensure(db) { db.exec(DDL); }
+function ensure(db) {
+  db.exec(DDL);
+  // T23: auto_class=1 marca tipo/status/vínculo gravados pelo classificador (movementclass.js), que os recalcula. Vínculo sem auto_class = confirmado pelo usuário. Aditivo e reversível.
+  if (!db.prepare('PRAGMA table_info(bank_movements)').all().some((c) => c.name === 'auto_class')) db.exec('ALTER TABLE bank_movements ADD COLUMN auto_class INTEGER NOT NULL DEFAULT 0');
+}
 const clean = (s, n) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
 // Um movimento tem decisão manual quando a categoria foi fixada, o usuário o ignorou ou há vínculo confirmado: nunca é apagado nem sobrescrito por reimportação.
-const decided = (m) => m.cat_manual === 1 || m.status === 'ignorado' || !!m.link_kind;
+const decided = (m) => m.cat_manual === 1 || m.status === 'ignorado' || (!!m.link_kind && !m.auto_class); // vínculo automático (auto_class=1) não é decisão do usuário
 
 // Grava as linhas de UM arquivo de extrato (já com a conta resolvida). Chamar dentro da transação que grava o saldo.
 // Idempotente: reimportar o mesmo arquivo (ou uma cópia renomeada) não cria movimento novo; linhas que saíram do arquivo perdem só a fonte dele.
@@ -56,7 +60,7 @@ function record(db, { accountId, file, rows }) {
 // Movimento sem nenhuma fonte sai; com decisão manual fica (a decisão do usuário não se perde).
 function sweep(db) {
   let removed = 0;
-  for (const m of db.prepare('SELECT m.id,m.cat_manual,m.status,m.link_kind FROM bank_movements m WHERE NOT EXISTS (SELECT 1 FROM bank_movement_sources s WHERE s.movement_id=m.id)').all()) {
+  for (const m of db.prepare('SELECT m.id,m.cat_manual,m.status,m.link_kind,m.auto_class FROM bank_movements m WHERE NOT EXISTS (SELECT 1 FROM bank_movement_sources s WHERE s.movement_id=m.id)').all()) {
     if (decided(m)) continue; db.prepare('DELETE FROM bank_movements WHERE id=?').run(m.id); removed++;
   }
   return removed;
@@ -66,7 +70,8 @@ function sweep(db) {
 function removeFile(db, file) {
   ensure(db);
   const n = Number(db.prepare('DELETE FROM bank_movement_sources WHERE file=?').run(file).changes);
-  return { sources: n, removed: sweep(db) };
+  const removed = sweep(db); if (n || removed) classify(db); // vínculos entre movimentos (transferência) não podem apontar para um movimento que saiu
+  return { sources: n, removed };
 }
 
 // Consulta: filtros account, from, to, type, status, limit, offset. Nunca devolve o número da conta; fontes = só nomes de arquivo.
@@ -91,4 +96,7 @@ function list(db, f = {}) {
 // Preenche o ledger com extratos já importados (o sync pula arquivos sem mudança). Delega ao importador, que sabe reler da pasta de entrada. Idempotente; nunca toca em saldo nem conciliação.
 function reprocessBankStatements(db, importer) { return importer.reprocessMovements(); }
 
-module.exports = { ensure, record, removeFile, list, reprocessBankStatements, sweep, TYPES, STATUSES, DDL };
+// Classificação determinística e idempotente (G2/T23): ver movementclass.js. Nunca sobrescreve decisão manual.
+function classify(db, opts) { return require('./movementclass').classify(db, opts); }
+
+module.exports = { ensure, record, classify, removeFile, list, reprocessBankStatements, sweep, TYPES, STATUSES, DDL };

@@ -193,8 +193,11 @@ function createImporter(db, inboxDir) {
     // conciliação: linhas do extrato x compromissos do fluxo (estados em reconcile.js; só o que é forte e único baixa sozinho). Erro NÃO desfaz o saldo: fica visível e reprocessável (imports.recon_error).
     let reconciled = [], reconcileError = null;
     if (bb && date) reconcileError = runReconcile(file, parsed, acc.id, today, (r) => { reconciled = r; });
+    classifyMovements(); // ledger-sombra (G2/T23): depois da conciliação, para enxergar os pagamentos de fatura recém-baixados
     return { file, source: `Extrato ${acc.name}`, account_id: acc.id, bank: true, link: res.how, balance: bb ? bb.amount : null, balance_date: date, rows: parsed.rows.length, added: 0, reconciled, ...(conflict ? { balanceConflict: conflict } : {}), ...(reconcileError ? { reconcileError } : {}) };
   }
+  // Classificação dos movimentos (só escreve em bank_movements; erro nunca derruba a importação).
+  function classifyMovements() { try { if (!q1("SELECT 1 x FROM sqlite_master WHERE type='table' AND name='bank_movements'")) return; inTx(db, () => require('./bankmovements').classify(db)); } catch { /* o ledger-sombra é reprocessável */ } }
   function runReconcile(file, parsed, accountId, today, out) {
     let err = null;
     try { out(require('./reconcile').applyReconcile(db, parsed, { today, file, accountId })); } catch (e) { err = String(e && e.message || e).slice(0, 200); }
@@ -231,6 +234,7 @@ function createImporter(db, inboxDir) {
         out.push({ file: im.file, ok: true, inserted: r.inserted, existing: r.existing });
       } catch { out.push({ file: im.file, error: 'arquivo ausente ou ilegível na pasta de entrada' }); }
     }
+    classifyMovements();
     return out;
   }
   // Fila de revisão: vincula a origem do arquivo a uma conta existente ({account_id}) ou nova ({name}) e reprocessa TODOS os arquivos pendentes dessa mesma origem.
@@ -398,6 +402,7 @@ function createImporter(db, inboxDir) {
     rebuildOnMonthChange();
     if (require('./dedupe').dedupeCrossFile(db).marked) rebuildInstallments(db, categorize); // mesma fatura em CSV e OFX: a cópia do 2º arquivo fica ignorada (reversível); parcelas são reprojetadas sem a cópia
     require('./invoicepay').syncCardPayments(db); // pagamentos vistos na fatura do cartão: 2ª referência do pagamento do banco ou sugestão (nunca conta sozinho)
+    classifyMovements(); // vínculos de pagamento de fatura (extrato + fatura do cartão) e pareamento de transferências dependem do estado final do lote
     return out;
   }
 

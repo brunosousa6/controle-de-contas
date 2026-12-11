@@ -61,7 +61,8 @@ test('extrato sem saldo (sem LEDGERBAL) também grava movimentos; valor assinado
   const ofx = bank({ rows: [['20261101', -12.34, 'Pix - Enviado', 'LOJA X'], ['20261102', 0.1 + 0.2, 'Pix - Recebido', 'Y']] }).replace(/<LEDGERBAL>[\s\S]*<\/LEDGERBAL>/, '');
   const t = mk({ files: { 'a.ofx': ofx } }); addAcc(t); const r = t.sync()[0];
   assert.equal(r.balance, null); assert.equal(nMov(t), 2); assert.deepEqual(mov(t).map((m) => m.amount_cents), [-1234, 30]);
-  assert.ok(mov(t).every((m) => Number.isInteger(m.amount_cents) && m.currency === 'BRL' && m.status === 'ativo' && m.movement_type === 'outro'));
+  assert.ok(mov(t).every((m) => Number.isInteger(m.amount_cents) && m.currency === 'BRL'));
+  assert.deepEqual(mov(t).map((m) => [m.movement_type, m.status]), [['pix_saida', 'ativo'], ['pix_entrada', 'revisao']], 'T23: classificação roda na importação (entrada ambígua vai para revisão)');
   assert.ok(!JSON.stringify(mov(t)).includes('11111-1'), 'número da conta nunca vai para o ledger');
 });
 
@@ -100,7 +101,7 @@ test('removeFile: tira só a referência do arquivo; o movimento sai quando não
 test('reimportar arquivo alterado: linha que saiu perde só a fonte; list() filtra e não vaza origem', () => {
   const t = mk({ files: { 'a.ofx': bank({ rows: R3 }) } }); const acc = addAcc(t); t.sync();
   t.write('a.ofx', bank({ rows: R3.slice(0, 2) })); touch(t, 'a.ofx'); t.sync(); assert.equal(nMov(t), 2);
-  const l = BM.list(t.db, { account: acc, from: '2026-11-02', type: 'outro', status: 'ativo' }); assert.equal(l.total, 1); assert.deepEqual(l.items[0].files, ['a.ofx']); assert.equal(l.items[0].sources, 1);
+  const l = BM.list(t.db, { account: acc, from: '2026-11-02', type: 'pix_saida', status: 'ativo' }); assert.equal(l.total, 1); assert.deepEqual(l.items[0].files, ['a.ofx']); assert.equal(l.items[0].sources, 1);
   assert.ok(!JSON.stringify(BM.list(t.db)).includes('11111-1'));
 });
 
