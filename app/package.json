@@ -6,7 +6,8 @@
   "scripts": {
     "test": "node scripts/run-tests.js",
     "test:public": "node scripts/run-tests.js --public",
-    "privacy-check": "node scripts/privacy-check.js"
+    "privacy-check": "node scripts/privacy-check.js",
+    "dev:sintetico": "node scripts/dev-sintetico.js"
   },
   "keywords": [],
   "author": "",

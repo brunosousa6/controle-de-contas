@@ -7,7 +7,8 @@ O status geral continua em `docs/EVOLUCAO_STATUS.md`. Este arquivo nunca contém
 ## Retomada (ler só isto)
 
 - Último gate: G0 (em execução)
-- Tarefa ativa: T01/T02
+- Tarefa ativa: G0/T03 (capturas) e G1/T12–T13
+- Decisão pendente do usuário: o desfazer pela fonte dupla mantém o pagamento enquanto houver outra fonte? (hoje reverte o pagamento inteiro)
 - Próximo bloqueio conhecido: homologação com cópia da base real (precisa de autorização do dono)
 
 ## Ferramentas
@@ -25,7 +26,8 @@ O status geral continua em `docs/EVOLUCAO_STATUS.md`. Este arquivo nunca contém
 |---|---|---|---|---|
 | G0 | T00 HEAD, estado local e leitura dos contratos | PASSOU | `main` @ `14fcbc0` igual ao `origin/main`; árvore limpa; pacote V2 versionado depois do `privacy-check` ok | G0/T00 |
 | G0 | T01 baseline | PASSOU | `npm ci` ok; `privacy-check` ok; `npm run test:public`: 206 testes, 206 passaram, 0 falharam, 0 pulados | — |
-| G0 | T02 ambiente paralelo sintético | PENDENTE | | |
+| G0 | T02 ambiente paralelo sintético | PASSOU | `npm run dev:sintetico` (porta 3100, banco/entrada/backups temporários, `SEED_LOCAL`=exemplo; recusa porta 3000 e `app/contas.sqlite`); `test/dev-sintetico.test.js` 4/4 | G0/T02 |
+| G1 | T10–T11 invariantes de fatura e reversão de fonte dupla | PASSOU | `diagnose` sem diferença falsa com saldo oficial bruto (reproduzido); F01/F02/F03/F07, T11-a/b em `test/g1-invariantes.test.js` 7/7; públicos 213/213 | 82ae680 |
 | G0 | T03 capturas das 14 páginas (1440x900 e 390x844) | PENDENTE | | |
 
 ## Pendências herdadas
