@@ -188,6 +188,7 @@ function createImporter(db, inboxDir) {
         ON CONFLICT(file) DO UPDATE SET mtime=excluded.mtime,size=excluded.size,source=excluded.source,rows=excluded.rows,added=0,balance=excluded.balance,balance_date=excluded.balance_date,at=excluded.at,card_id=NULL,month=NULL,due_date=NULL,open=0,account_id=excluded.account_id,origin_id=excluded.origin_id,recon_error=NULL`,
       file, stat.mtimeMs | 0, stat.size, `Extrato ${acc.name}`, parsed.rows.length, bb ? bb.amount : null, date, acc.id, res.origin_id);
       run("UPDATE import_reviews SET status='resolvida', resolved_at=datetime('now','localtime') WHERE file=? AND status<>'resolvida'", file);
+      require('./bankmovements').record(db, { accountId: acc.id, file, rows: parsed.rows }); // ledger-sombra (G2/T22): mesma transação do saldo, só com a conta resolvida; não depende de saldo/data
     });
     // conciliação: linhas do extrato x compromissos do fluxo (estados em reconcile.js; só o que é forte e único baixa sozinho). Erro NÃO desfaz o saldo: fica visível e reprocessável (imports.recon_error).
     let reconciled = [], reconcileError = null;
@@ -215,6 +216,20 @@ function createImporter(db, inboxDir) {
         let rec = []; const err = runReconcile(im.file, parsed, im.account_id, require('./clock').todayISO(), (r) => { rec = r; });
         out.push(err ? { file: im.file, error: err } : { file: im.file, ok: true, reconciled: rec.length });
       } catch { run('UPDATE imports SET recon_error=? WHERE file=?', 'arquivo ausente ou ilegível na pasta de entrada', im.file); out.push({ file: im.file, error: 'arquivo ausente ou ilegível na pasta de entrada' }); }
+    }
+    return out;
+  }
+  // Reprocessa extratos JÁ importados para preencher o ledger de movimentos (o sync pula arquivo sem mudança). Relê da pasta de entrada, só grava movimentos:
+  // não toca em saldo, importações nem conciliação. Idempotente. Arquivo ausente/ilegível ou que não é mais extrato é só relatado.
+  function reprocessMovements(file = null) {
+    const BM = require('./bankmovements'); const out = [];
+    for (const im of db.prepare("SELECT file,account_id FROM imports WHERE account_id IS NOT NULL AND card_id IS NULL AND (?1 IS NULL OR file=?1) ORDER BY file").all(file)) {
+      try {
+        const { parsed } = readBankFile(im.file);
+        if (!parsed.bank) { out.push({ file: im.file, error: 'não é extrato de conta' }); continue; }
+        const r = inTx(db, () => BM.record(db, { accountId: im.account_id, file: im.file, rows: parsed.rows }));
+        out.push({ file: im.file, ok: true, inserted: r.inserted, existing: r.existing });
+      } catch { out.push({ file: im.file, error: 'arquivo ausente ou ilegível na pasta de entrada' }); }
     }
     return out;
   }
@@ -443,7 +458,7 @@ function createImporter(db, inboxDir) {
   }
 
   seedRules();
-  return { importText, syncInbox, syncPdfs, addInstallment, addManualTx, seedPending, seedRecurrences: () => Rec.seed(db), reconcilePending, seedPrint, applyCarry, reclassify, loadRules, categorize, rebuild: () => rebuildInstallments(db, categorize), resolveReview, dismissReview, reprocessReconcile };
+  return { importText, syncInbox, syncPdfs, addInstallment, addManualTx, seedPending, seedRecurrences: () => Rec.seed(db), reconcilePending, seedPrint, applyCarry, reclassify, loadRules, categorize, rebuild: () => rebuildInstallments(db, categorize), resolveReview, dismissReview, reprocessReconcile, reprocessMovements };
 }
 
 module.exports = { createImporter };

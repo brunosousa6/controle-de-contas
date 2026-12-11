@@ -20,7 +20,7 @@ Um movimento só vira `consumo` depois de classificado como despesa sem vínculo
 ## Esquema (aditivo)
 
 - `bank_movements`: `id`, `account_id`, `uid` (UNIQUE com `account_id`), `date`, `amount_cents` assinado, `currency` ('BRL'), `name`, `memo` sanitizado, `movement_type`, `category`, `cat_manual`, `status` (`ativo`, `revisao`, `ignorado`), `link_kind`/`link_ref` (preenchidos no T23), `first_seen_at`, `updated_at`.
-- `bank_movement_sources`: `movement_id`, `file`, `position`, `import_at`; UNIQUE(`movement_id`, `file`). Desfazer ou apagar um arquivo remove só a referência dele; o movimento sai apenas quando não sobra nenhuma.
+- `bank_movement_sources`: `movement_id`, `file`, `position`, `import_at`; UNIQUE(`movement_id`, `file`). Desfazer ou apagar um arquivo remove só a referência dele; o movimento sai apenas quando não sobra nenhuma. Exceção (T21): movimento sem fonte mas com decisão manual (`cat_manual`, `ignorado` ou vínculo) é mantido, para a decisão nunca se perder.
 - Decisão manual (`cat_manual`, `status` ignorado, vínculo confirmado) nunca é sobrescrita por reimportação.
 - Migração: tabelas criadas por `ensure` aditivo, como em `invoicepay.ensure`. Antes da primeira criação, um backup `contas.backup-pre-movimentos.sqlite` (VACUUM INTO, nunca sobrescreve). Rollback ensaiado em cópia sintética: apagar as duas tabelas e o resto do banco fica idêntico (`comparar`).
 

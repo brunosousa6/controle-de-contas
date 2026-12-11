@@ -99,6 +99,7 @@ function ensureSchema(db) {
     for (const [n, def] of cols) if (!have.has(n)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${n} ${def}`);
   }
   db.exec(INDEXES);
+  require('./bankmovements').ensure(db); // ledger-sombra de movimentos bancários (G2/T21): aditivo, não alimenta resumo/fluxo
   require('./invoicepay').ensure(db); // pagamentos de fatura (parciais/antecipados) + referências de origem: aditivo, sem mudar user_version
 }
 
@@ -144,6 +145,10 @@ function migrate(db, { dbPath, inboxDir }) {
     // Idem para os pagamentos de fatura: backup antes da PRIMEIRA criação de invoice_payments (nunca sobrescreve).
     if (dbPath && dbPath !== ':memory:' && !q1(db, "SELECT 1 x FROM sqlite_master WHERE type='table' AND name='invoice_payments'") && q1(db, "SELECT 1 x FROM sqlite_master WHERE type='table' AND name='tx'")) {
       const bk = path.join(path.dirname(path.resolve(dbPath)), 'contas.backup-pre-pagamentos.sqlite'); if (!fs.existsSync(bk)) db.exec(`VACUUM INTO '${bk.replace(/'/g, "''")}'`);
+    }
+    // Idem para o ledger de movimentos bancários (G2/T21): backup antes da PRIMEIRA criação de bank_movements (nunca sobrescreve).
+    if (dbPath && dbPath !== ':memory:' && !q1(db, "SELECT 1 x FROM sqlite_master WHERE type='table' AND name='bank_movements'") && q1(db, "SELECT 1 x FROM sqlite_master WHERE type='table' AND name='tx'")) {
+      const bk = path.join(path.dirname(path.resolve(dbPath)), 'contas.backup-pre-movimentos.sqlite'); if (!fs.existsSync(bk)) db.exec(`VACUUM INTO '${bk.replace(/'/g, "''")}'`);
     }
     ensureSchema(db); inTx(db, () => { seedLimits(db); seedCategories(db); require('./invoicepay').backfill(db); }); return { version: ver, migrated: false, from: ver, backup: null, missing: [] }; }
   const hasTx = !!q1(db, "SELECT 1 x FROM sqlite_master WHERE type='table' AND name='tx'");
