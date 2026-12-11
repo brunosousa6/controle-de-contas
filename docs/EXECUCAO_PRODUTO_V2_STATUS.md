@@ -6,9 +6,9 @@ O status geral continua em `docs/EVOLUCAO_STATUS.md`. Este arquivo nunca contém
 
 ## Retomada (ler só isto)
 
-- Último gate: G1 fechado (testes sintéticos); homologação pessoal PENDENTE
+- Último gate: G1 CONCLUÍDO COM RESSALVA (231 aprovados + 1 pendente `todo`; não 232 aprovados). NÃO homologado com dados reais
 - Tarefa ativa: G2/T20 (modelo de movimentos bancários)
-- Decisão pendente do usuário: o desfazer pela fonte dupla mantém o pagamento enquanto houver outra fonte? (hoje reverte o pagamento inteiro)
+- Decisões do usuário (11/12/2026): (1) pagamento com duas fontes continua válido enquanto houver uma evidência independente; separar "desvincular evidência" de "desfazer pagamento" (com confirmação e prévia); fontes divergentes vão para revisão; pagamento desfeito não volta por reimportação. (2) push da branch autorizado (sem merge, sem force). (3) `playwright-core` com o Chrome instalado autorizado; QA visual antecipado para o G3 (1440/1920/360/390, claro/escuro)
 - Próximo bloqueio conhecido: homologação com cópia da base real (precisa de autorização do dono)
 
 ## Ferramentas
@@ -31,6 +31,13 @@ O status geral continua em `docs/EVOLUCAO_STATUS.md`. Este arquivo nunca contém
 | G1 | T12 compatibilidade de fontes (CSV/OFX, sinais, duplicatas legítimas, parcelas, decisão manual) | PASSOU | defeito reproduzido e corrigido: mesma fatura em CSV e OFX projetava parcelas futuras em dobro; `test/g1-fontes.test.js` 8 pass + 1 todo (limite: par idêntico do mesmo dia partido entre reexportações) | 2ee5e90 |
 | G1 | T13 roteiro de homologação e comparador | PASSOU | `npm run homologar` (copiar/retrato/comparar, só leitura no retrato); `test/homologar.test.js` 6/6 em bancos sintéticos; `docs/HOMOLOGACAO_BASE_REAL.md`. Execução na base real: PENDENTE (autorização) | G1/T13 |
 | G0 | T03 capturas das 14 páginas (1440x900 e 390x844) | PARCIAL | Desktop: 14/14 rotas capturadas na instância sintética via Claude in Chrome (viewport real 1536x791 por causa da escala do Windows; capturas só locais, fora do Git). Console: 0 erros do app (só de extensão do navegador). Rede: 72 chamadas `/api` em 14 navegações; `summary`, `cards`, `cashflow` e `insights` são recarregados a cada troca de página (13–16 vezes; pior caso ~1,7 s). Mobile 390x844: BLOQUEADO no Chrome (a janela maximizada não redimensiona); fica para o Playwright do G6 (T60) | — |
+
+## Ressalva do G1: teste pendente `F-fontes 3a-limite`
+
+- Onde: `app/test/g1-fontes.test.js:80` (marcado `todo`, não conta como aprovado).
+- Limitação: o `uid` de cada compra no OFX do cartão é igual entre arquivos do mesmo cartão e a linha guarda só o último arquivo (`tx.file`). Se o arquivo A tem duas compras idênticas no mesmo dia e uma reexportação B traz só uma delas, a deduplicação entre arquivos compara 1 contra 1 e marca uma das duas como duplicata. Resultado: uma compra legítima fica ignorada (consumo a menor).
+- Criticidade: média no impacto (subestima gasto, mas a linha continua visível como "ignorada: duplicata" e é reversível na tela), baixa na probabilidade (reexportação por data não costuma partir um par idêntico do mesmo dia).
+- Condição de encerramento: guardar as fontes por linha de cartão (mesmo modelo de `bank_movement_sources` do G2: identidade por linha, contagem = máximo entre arquivos) e fazer o teste passar sem `todo`. Previsto para depois do G2/T21, reaproveitando o mesmo desenho.
 
 ## Achados do G0
 
