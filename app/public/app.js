@@ -6,21 +6,28 @@ import { ranked } from './js/pages/alerts.js';
 import { snapshot, flip, finalizeAll, transition, reduced } from './js/motion.js';
 import { wire as wireDrill, sync as syncDrill, close as closeDrill } from './js/detail.js';
 
+// Menu em 4 grupos (g = grupo). A ordem aqui é a ordem no menu; todas as 14 rotas #/<id> continuam as mesmas.
+const GROUPS = [
+  { id: 'inicio', label: 'Início' },
+  { id: 'movimentacoes', label: 'Movimentações' },
+  { id: 'planejamento', label: 'Planejamento' },
+  { id: 'configuracoes', label: 'Configurações' },
+];
 const PAGES = [
-  { id: 'visao', label: 'Visão geral', ic: 'home', month: true, card: true, mod: () => import('./js/pages/overview.js') },
-  { id: 'saldo', label: 'Saldo em conta', ic: 'wallet', month: false, card: false, mod: () => import('./js/pages/saldo.js') },
-  { id: 'alertas', label: 'Alertas', ic: 'bell', month: true, card: false, mod: () => import('./js/pages/alerts.js') },
-  { id: 'cartoes', label: 'Cartões', ic: 'card', month: true, card: false, mod: () => import('./js/pages/cards.js') },
-  { id: 'emprestimos', label: 'Empréstimos', ic: 'bank', month: false, card: false, mod: () => import('./js/pages/loans.js') },
-  { id: 'lancamentos', label: 'Lançamentos', ic: 'list', month: true, card: true, mod: () => import('./js/pages/tx.js') },
-  { id: 'parcelas', label: 'Parcelas', ic: 'calendar', month: true, card: true, mod: () => import('./js/pages/inst.js') },
-  { id: 'assinaturas', label: 'Assinaturas', ic: 'repeat', month: false, card: false, mod: () => import('./js/pages/subs.js') },
-  { id: 'previsoes', label: 'Previsões', ic: 'target', month: false, card: false, mod: () => import('./js/pages/forecasts.js') },
-  { id: 'categorias', label: 'Categorias', ic: 'tag', month: false, card: false, mod: () => import('./js/pages/categories.js') },
-  { id: 'receitas', label: 'Receitas', ic: 'plus', month: false, card: false, mod: () => import('./js/pages/income.js') },
-  { id: 'conciliacao', label: 'Conciliação', ic: 'check', month: false, card: false, mod: () => import('./js/pages/conciliacao.js') },
-  { id: 'importar', label: 'Importar', ic: 'upload', month: false, card: false, mod: () => import('./js/pages/imports.js') },
-  { id: 'conta', label: 'Minha conta', ic: 'user', month: false, card: false, mod: () => import('./js/pages/account.js') },
+  { id: 'visao', g: 'inicio', label: 'Visão geral', ic: 'home', month: true, card: true, mod: () => import('./js/pages/overview.js') },
+  { id: 'saldo', g: 'inicio', label: 'Saldo em conta', ic: 'wallet', month: false, card: false, mod: () => import('./js/pages/saldo.js') },
+  { id: 'alertas', g: 'inicio', label: 'Alertas', ic: 'bell', month: true, card: false, mod: () => import('./js/pages/alerts.js') },
+  { id: 'lancamentos', g: 'movimentacoes', label: 'Lançamentos', ic: 'list', month: true, card: true, mod: () => import('./js/pages/tx.js') },
+  { id: 'cartoes', g: 'movimentacoes', label: 'Cartões', ic: 'card', month: true, card: false, mod: () => import('./js/pages/cards.js') },
+  { id: 'parcelas', g: 'movimentacoes', label: 'Parcelas', ic: 'calendar', month: true, card: true, mod: () => import('./js/pages/inst.js') },
+  { id: 'emprestimos', g: 'movimentacoes', label: 'Empréstimos', ic: 'bank', month: false, card: false, mod: () => import('./js/pages/loans.js') },
+  { id: 'conciliacao', g: 'movimentacoes', label: 'Conciliação', ic: 'check', month: false, card: false, mod: () => import('./js/pages/conciliacao.js') },
+  { id: 'importar', g: 'movimentacoes', label: 'Importar', ic: 'upload', month: false, card: false, mod: () => import('./js/pages/imports.js') },
+  { id: 'assinaturas', g: 'planejamento', label: 'Assinaturas', ic: 'repeat', month: false, card: false, mod: () => import('./js/pages/subs.js') },
+  { id: 'previsoes', g: 'planejamento', label: 'Previsões', ic: 'target', month: false, card: false, mod: () => import('./js/pages/forecasts.js') },
+  { id: 'receitas', g: 'planejamento', label: 'Receitas', ic: 'plus', month: false, card: false, mod: () => import('./js/pages/income.js') },
+  { id: 'categorias', g: 'configuracoes', label: 'Categorias', ic: 'tag', month: false, card: false, mod: () => import('./js/pages/categories.js') },
+  { id: 'conta', g: 'configuracoes', label: 'Minha conta', ic: 'user', month: false, card: false, mod: () => import('./js/pages/account.js') },
 ];
 let token = 0; let cards = []; let alertCount = 0; let started = false; let lastRoute = '';
 
@@ -36,7 +43,7 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { th
 // ---------- login ----------
 const mark = icon('mark');
 $('#loginMark').innerHTML = mark; $('#brandMark').innerHTML = mark;
-$('#menuBtn').innerHTML = icon('menu'); $('#prevM').innerHTML = icon('left'); $('#nextM').innerHTML = icon('right');
+$('#menuBtn').innerHTML = icon('menu'); $('#quickImport').insertAdjacentHTML('afterbegin', icon('upload', 'sm') + ' '); $('#prevM').innerHTML = icon('left'); $('#nextM').innerHTML = icon('right');
 function showLogin() { started = false; closeDrill(); $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); const u = $('#loginForm [name=username]'); if (u) u.focus(); }
 window.addEventListener('auth-required', showLogin);
 $('#loginForm').addEventListener('submit', async (e) => {
@@ -47,15 +54,20 @@ $('#loginForm').addEventListener('submit', async (e) => {
 $('#logout').addEventListener('click', async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); location.hash = ''; showLogin(); });
 
 // ---------- menu e filtros ----------
+function navLink(p, cur) {
+  const badge = p.id === 'alertas' && alertCount ? `<span class="count" aria-label="${alertCount} alertas graves">${alertCount}</span>` : '';
+  return `<li><a href="#/${p.id}" ${p.id === cur ? 'aria-current="page"' : ''}>${icon(p.ic)}<span>${p.label}</span>${badge}</a></li>`;
+}
 function buildNav() {
   const cur = route().page.id;
-  $('#nav').innerHTML = PAGES.map((p) => `<a href="#/${p.id}" ${p.id === cur ? 'aria-current="page"' : ''}>${icon(p.ic)}<span>${p.label}</span>${p.id === 'alertas' && alertCount ? `<span class="count" aria-label="${alertCount} alertas graves">${alertCount}</span>` : ''}</a>`).join('');
+  $('#nav').innerHTML = GROUPS.map((g) => `<section class="nav-group" aria-labelledby="ng-${g.id}"><h2 class="nav-h" id="ng-${g.id}">${g.label}</h2><ul>${PAGES.filter((p) => p.g === g.id).map((p) => navLink(p, cur)).join('')}</ul></section>`).join('');
 }
 const side = (open) => { $('#side').classList.toggle('open', open); $('#scrim').classList.toggle('open', open); $('#menuBtn').setAttribute('aria-expanded', String(open)); };
 $('#menuBtn').addEventListener('click', () => side(!$('#side').classList.contains('open')));
 $('#scrim').addEventListener('click', () => side(false));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') side(false); });
-$('#nav').addEventListener('click', () => side(false));
+$('#nav').addEventListener('click', (e) => { if (e.target.closest('a')) side(false); });
+$('#quickImport').addEventListener('click', () => side(false));
 
 function fillMonths() {
   const d = S.data; const sel = $('#monthSel');

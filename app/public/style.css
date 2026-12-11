@@ -98,7 +98,14 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
 .brand{display:flex;gap:10px;align-items:center;font-weight:720;color:var(--side-on);padding:0 8px;font-size:15px;letter-spacing:-.01em}
 .brand .mark{width:32px;height:32px;border-radius:10px}
 .brand .mark svg{width:18px;height:18px}
-nav{display:grid;gap:3px}
+nav{display:grid;gap:14px}
+nav ul{list-style:none;margin:0;padding:0;display:grid;gap:3px}
+.nav-group{display:grid;gap:4px;min-width:0}
+.nav-h{margin:0;padding:0 12px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--side-text);opacity:.75}
+nav a:focus-visible,.quick-import:focus-visible{outline:2px solid var(--side-on);outline-offset:-2px}
+.quick-import{display:flex;gap:8px;align-items:center;justify-content:center;margin:0 6px;background:transparent;border-color:rgba(255,255,255,.2);color:var(--side-text);text-decoration:none;font-size:13px}
+.quick-import:hover{background:rgba(255,255,255,.08);color:var(--side-on)}
+.quick-import svg{width:16px;height:16px}
 nav a{display:flex;gap:11px;align-items:center;padding:10px 12px;border-radius:12px;color:var(--side-text);text-decoration:none;font-weight:560;position:relative;transition:background-color .15s,color .15s}
 nav a:hover{background:rgba(255,255,255,.08);color:#fff}
 nav a[aria-current=page]{background:linear-gradient(90deg,rgba(255,255,255,.17),rgba(255,255,255,.07));color:var(--side-on)}
@@ -465,8 +472,8 @@ dialog.drill[open]{display:block}
 @media (max-width:1180px){.g-kpi{grid-template-columns:repeat(2,minmax(0,1fr))}.g2{grid-template-columns:minmax(0,1fr)}.hero-grid{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:860px){
   .app{grid-template-columns:minmax(0,1fr)}
-  .side{position:fixed;left:0;top:0;bottom:0;width:262px;z-index:60;transform:translateX(-102%);transition:transform .2s}
-  .side.open{transform:none}
+  .side{position:fixed;left:0;top:0;bottom:0;width:262px;z-index:60;transform:translateX(-102%);visibility:hidden;transition:transform .2s,visibility 0s .2s}
+  .side.open{transform:none;visibility:visible;transition:transform .2s,visibility 0s}
   .side-in{height:100%}
   .scrim.open{display:block;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:50}
   .menu-btn{display:inline-flex}
